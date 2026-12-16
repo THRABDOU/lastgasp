@@ -1,0 +1,17 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "no-address",
+  "title": "Interface has no IP address at all",
+  "description": "The link is up but no IPv4 or IPv6 address is assigned; no self-assigned address either.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": [], "link_local": []}}
+  ],
+  "expect": {
+    "broken_layer": "address",
+    "status": "broken",
+    "confidence": "high",
+    "verdict_contains": ["no usable IP address"],
+    "ruled_out": ["link"]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "internet-tcp-blocked-dns-works",
+  "title": "TCP targets fail but a public resolver answers",
+  "description": "Both TCP 443 targets time out while public DNS works from the same host. Something beyond the router still answers, so claiming a full upstream outage would be a lie. Recorded from a live run with deliberately unreachable targets.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.42/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:ff", "neigh": "reachable", "resolved": true}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "gateway", "kind": "probe.ok", "data": {"role": "gateway", "proto": "icmp", "target": "192.168.1.1", "ok": true, "latency_ms": 1.2}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "8.8.8.8:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "dns", "kind": "probe.ok", "data": {"role": "dns-configured", "proto": "dns-udp", "target": "192.168.1.1:53", "ok": true, "latency_ms": 9.5}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "dns", "kind": "probe.ok", "data": {"role": "dns-public", "proto": "dns-udp", "target": "1.1.1.1:53", "ok": true, "latency_ms": 12.0}}
+  ],
+  "expect": {
+    "broken_layer": "internet",
+    "status": "broken",
+    "confidence": "medium",
+    "verdict_contains": ["DNS server beyond the router did", "selective blocking"],
+    "ruled_out": ["link", "address", "gateway", "dns"]
+  }
+}

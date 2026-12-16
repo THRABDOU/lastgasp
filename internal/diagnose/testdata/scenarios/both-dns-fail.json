@@ -1,0 +1,23 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "both-dns-fail",
+  "title": "Both resolvers fail while IP works",
+  "description": "Internet targets answer, but neither the configured resolver nor the public one returns an answer. Cause is local or unclear, so confidence is medium.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.42/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:ff", "neigh": "reachable", "resolved": true}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "gateway", "kind": "probe.ok", "data": {"role": "gateway", "proto": "icmp", "target": "192.168.1.1", "ok": true, "latency_ms": 1.2}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.ok", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": true, "latency_ms": 12.4}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.ok", "data": {"role": "internet", "proto": "tcp", "target": "8.8.8.8:443", "ok": true, "latency_ms": 14.1}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "dns", "kind": "probe.fail", "data": {"role": "dns-configured", "proto": "dns-udp", "target": "192.168.1.1:53", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "dns", "kind": "probe.fail", "data": {"role": "dns-public", "proto": "dns-udp", "target": "1.1.1.1:53", "ok": false, "class": "timeout"}}
+  ],
+  "expect": {
+    "broken_layer": "dns",
+    "status": "broken",
+    "confidence": "medium",
+    "verdict_contains": ["Both the configured resolver and a public resolver failed"],
+    "ruled_out": ["link", "address", "gateway", "internet"]
+  }
+}

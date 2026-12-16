@@ -1,0 +1,8 @@
+# Keep source, scripts and docs LF on every platform so Linux tools and CI behave.
+* text=auto eol=lf
+
+*.exe binary
+*.png binary
+*.jpg binary
+*.gif binary
+*.gasp binary

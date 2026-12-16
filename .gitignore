@@ -1,0 +1,25 @@
+# Build output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Go
+/vendor/
+*.prof
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Phase 5 web app
+web/node_modules/
+web/dist/
+
+# Local scratch
+*.local.*
+*.gasp

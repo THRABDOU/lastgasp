@@ -1,0 +1,21 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "gateway-arp-fail",
+  "title": "Gateway unreachable at ARP level",
+  "description": "The host has a valid address, but the gateway's neighbour entry failed to resolve and nothing beyond answers.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.42/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "", "neigh": "failed", "resolved": false}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "gateway", "kind": "probe.fail", "data": {"role": "gateway", "proto": "icmp", "target": "192.168.1.1", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "8.8.8.8:443", "ok": false, "class": "timeout"}}
+  ],
+  "expect": {
+    "broken_layer": "gateway",
+    "status": "broken",
+    "confidence": "high",
+    "verdict_contains": ["192.168.1.1 did not answer on the local network", "ARP resolution failed"],
+    "ruled_out": ["link", "address"]
+  }
+}

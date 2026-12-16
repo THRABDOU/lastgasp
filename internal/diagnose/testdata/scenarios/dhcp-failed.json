@@ -1,0 +1,18 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "dhcp-failed",
+  "title": "No DHCP lease (self-assigned address)",
+  "description": "The link is up, but the machine only holds a 169.254.x.x link-local address, which means DHCP got no answer.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": [], "link_local": ["169.254.10.42/16"]}}
+  ],
+  "expect": {
+    "broken_layer": "address",
+    "status": "broken",
+    "confidence": "high",
+    "verdict_contains": ["DHCP failed", "169.254.10.42/16"],
+    "next_step_contains": ["DHCP"],
+    "ruled_out": ["link"]
+  }
+}

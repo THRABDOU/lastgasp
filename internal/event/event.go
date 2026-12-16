@@ -1,0 +1,103 @@
+package event
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Kind values. Kinds are stable identifiers: a stored timeline must stay
+// readable after upgrades, so treat these strings as part of the format.
+const (
+	KindLinkState    = "link.state"
+	KindAddressState = "address.state"
+	KindGatewayState = "gateway.state"
+	KindProbeOK      = "probe.ok"
+	KindProbeFail    = "probe.fail"
+
+	// Reserved for later phases; listed here so the vocabulary stays in one place.
+	KindLinkUp      = "link.up"
+	KindLinkDown    = "link.down"
+	KindRouteAdded  = "route.added"
+	KindRouteGone   = "route.removed"
+	KindDHCPLease   = "dhcp.lease"
+	KindDHCPNAK     = "dhcp.nak"
+	KindSuspend     = "system.suspend"
+	KindResume      = "system.resume"
+	KindClockStep   = "clock.step"
+	KindStateChange = "state.change"
+)
+
+// Role values for probe events. A role answers "what does this probe test?".
+const (
+	RoleGateway       = "gateway"
+	RoleInternet      = "internet"
+	RoleDNSConfigured = "dns-configured"
+	RoleDNSPublic     = "dns-public"
+)
+
+// Event is the only thing that flows through the system. Data is intentionally
+// loose: it is a map so new signals do not require a schema migration, and so a
+// stored timeline can be replayed by an older binary that ignores unknown keys.
+type Event struct {
+	At    time.Time      `json:"at"`
+	Iface string         `json:"iface,omitempty"`
+	Layer Layer          `json:"layer"`
+	Kind  string         `json:"kind"`
+	Data  map[string]any `json:"data,omitempty"`
+}
+
+// New builds an event with a small amount of ceremony.
+func New(at time.Time, iface string, layer Layer, kind string, data map[string]any) Event {
+	return Event{At: at, Iface: iface, Layer: layer, Kind: kind, Data: data}
+}
+
+// Str returns a string field, or "" when absent or not a string.
+func (e Event) Str(key string) string {
+	v, ok := e.Data[key]
+	if !ok {
+		return ""
+	}
+	s, _ := v.(string)
+	return s
+}
+
+// Bool returns a boolean field; false when absent or not a bool.
+func (e Event) Bool(key string) bool {
+	v, ok := e.Data[key]
+	if !ok {
+		return false
+	}
+	b, _ := v.(bool)
+	return b
+}
+
+// Has reports whether a key is present at all. Used to distinguish "false"
+// from "we did not measure it".
+func (e Event) Has(key string) bool {
+	_, ok := e.Data[key]
+	return ok
+}
+
+// Float returns a numeric field. Values that went through JSON come back as
+// float64; locally built events may hold int or int64.
+func (e Event) Float(key string) float64 {
+	v, ok := e.Data[key]
+	if !ok {
+		return 0
+	}
+	switch n := v.(type) {
+	case float64:
+		return n
+	case float32:
+		return float64(n)
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	case json.Number:
+		f, _ := n.Float64()
+		return f
+	default:
+		return 0
+	}
+}

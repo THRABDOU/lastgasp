@@ -1,0 +1,16 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "link-down",
+  "title": "Cable unplugged (carrier lost)",
+  "description": "The interface is administratively up but has no carrier. Nothing above the link layer is probed.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": false}}
+  ],
+  "expect": {
+    "broken_layer": "link",
+    "status": "broken",
+    "confidence": "high",
+    "verdict_contains": ["no carrier", "eth0"],
+    "ruled_out": []
+  }
+}

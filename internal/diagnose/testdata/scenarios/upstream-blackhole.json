@@ -1,0 +1,24 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "upstream-blackhole",
+  "title": "The promise scenario: everything beyond the router fails",
+  "description": "Link, address and gateway are healthy (ARP resolves, ping 1.2 ms). Every external target and both resolvers time out.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.42/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:ff", "neigh": "reachable", "resolved": true}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "gateway", "kind": "probe.ok", "data": {"role": "gateway", "proto": "icmp", "target": "192.168.1.1", "ok": true, "latency_ms": 1.2}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "8.8.8.8:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "dns", "kind": "probe.fail", "data": {"role": "dns-configured", "proto": "dns-udp", "target": "192.168.1.1:53", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "dns", "kind": "probe.fail", "data": {"role": "dns-public", "proto": "dns-udp", "target": "1.1.1.1:53", "ok": false, "class": "timeout"}}
+  ],
+  "expect": {
+    "broken_layer": "internet",
+    "status": "broken",
+    "confidence": "high",
+    "verdict_contains": ["beyond the router", "upstream"],
+    "next_step_contains": ["WAN light", "03:12"],
+    "ruled_out": ["link", "address", "gateway"]
+  }
+}

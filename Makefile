@@ -1,0 +1,27 @@
+GO ?= go
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo v0.1.0-dev)
+LDFLAGS := -s -w -X github.com/lanpus/lastgasp/internal/version.Version=$(VERSION)
+
+.PHONY: build test vet fmt check cross clean
+
+build:
+	$(GO) build -ldflags "$(LDFLAGS)" -o bin/lastgasp ./cmd/lastgasp
+
+test:
+	$(GO) test ./...
+
+vet:
+	$(GO) vet ./...
+
+fmt:
+	gofmt -w ./cmd ./internal
+
+check: vet test
+	@test -z "$$(gofmt -l ./cmd ./internal)" || (echo "gofmt needed:"; gofmt -l ./cmd ./internal; exit 1)
+
+cross:
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -ldflags "$(LDFLAGS)" -o bin/lastgasp-linux-amd64 ./cmd/lastgasp
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -ldflags "$(LDFLAGS)" -o bin/lastgasp-linux-arm64 ./cmd/lastgasp
+
+clean:
+	rm -rf bin dist

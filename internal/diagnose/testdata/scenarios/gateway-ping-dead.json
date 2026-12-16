@@ -1,0 +1,21 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "gateway-ping-dead",
+  "title": "Gateway ignores ping and nothing beyond it answers",
+  "description": "ARP resolves, so the router was seen recently, but it no longer answers pings and every external probe fails. One viewpoint cannot prove the router is dead, so confidence is medium.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.42/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:ff", "neigh": "stale", "resolved": true}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "gateway", "kind": "probe.fail", "data": {"role": "gateway", "proto": "icmp", "target": "192.168.1.1", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "8.8.8.8:443", "ok": false, "class": "timeout"}}
+  ],
+  "expect": {
+    "broken_layer": "gateway",
+    "status": "broken",
+    "confidence": "medium",
+    "verdict_contains": ["stopped answering pings and nothing beyond it is reachable"],
+    "ruled_out": ["link", "address"]
+  }
+}

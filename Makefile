@@ -14,10 +14,10 @@ vet:
 	$(GO) vet ./...
 
 fmt:
-	gofmt -w ./cmd ./internal
+	gofmt -w ./cmd ./internal ./lab
 
 check: vet test
-	@test -z "$$(gofmt -l ./cmd ./internal)" || (echo "gofmt needed:"; gofmt -l ./cmd ./internal; exit 1)
+	@test -z "$$(gofmt -l ./cmd ./internal ./lab)" || (echo "gofmt needed:"; gofmt -l ./cmd ./internal ./lab; exit 1)
 
 cross:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -ldflags "$(LDFLAGS)" -o bin/lastgasp-linux-amd64 ./cmd/lastgasp

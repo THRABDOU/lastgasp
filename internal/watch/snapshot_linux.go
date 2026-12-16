@@ -24,7 +24,7 @@ func platformSnapshot(context.Context) (Snapshot, error) {
 		At:       time.Now(),
 		Hostname: host,
 		Platform: runtime.GOOS + "/" + runtime.GOARCH,
-		DNS:      readResolvConf("/etc/resolv.conf"),
+		DNS:      readResolvConf(resolvConfPath()),
 	}
 
 	links, err := netlink.LinkList()
@@ -164,6 +164,17 @@ func isWireless(name string) bool {
 		}
 	}
 	return false
+}
+
+// resolvConfPath returns the file resolvers are read from. The
+// LASTGASP_RESOLV_CONF environment override exists for the network-namespace
+// lab (where /etc/resolv.conf is shared with the host) and for unusual setups
+// that keep resolvers in a different file.
+func resolvConfPath() string {
+	if p := os.Getenv("LASTGASP_RESOLV_CONF"); p != "" {
+		return p
+	}
+	return "/etc/resolv.conf"
 }
 
 // readResolvConf extracts nameserver entries from a resolv.conf file.

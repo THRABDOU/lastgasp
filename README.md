@@ -12,7 +12,8 @@ The verdict is the product. Graphs, captures and bundles are the evidence behind
 This file is the working context for the build: what the plan says, what I changed after
 reviewing it, the invariants that must not drift, and the five delivery phases.
 The original source plan is copied at [`docs/build-plan.md`](docs/build-plan.md).
-Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-1.md)).
+Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-1.md), then
+[`docs/phase-2.md`](docs/phase-2.md)).
 
 - **Project name:** LastGasp · CLI binary `lastgasp` · incident bundle `.gasp`
 - **Target:** Linux (x86-64, ARM64, Raspberry Pi), single host, single binary
@@ -25,7 +26,7 @@ Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-
 | Phase | State | Log |
 | --- | --- | --- |
 | 1. Foundations & `lastgasp doctor` | **Verified** — code, tests, CI, cross-builds, and the five-fault Linux netns lab all green | [`docs/phase-1.md`](docs/phase-1.md) |
-| 2. Always-on core | Not started | — |
+| 2. Always-on core | **Implemented, CI-verified** — race tests, real-daemon Linux netns lab, and 60 s live soak green; 7-day Pi/laptop soak on real hardware open | [`docs/phase-2.md`](docs/phase-2.md) |
 | 3. Detection & diagnosis | Not started | — |
 | 4. Flight recorder & evidence | Not started | — |
 | 5. Product, UI & trust | Not started | — |
@@ -269,6 +270,10 @@ under 5 s, and `--json` validates against the verdict schema. **Met** — `lab/`
 **Exit gate:** 7-day soak on a Pi and a laptop — no restart, stable RSS, idle CPU < 1 %,
 RSS < 50 MB excluding the ring, no write stall over 1 s, and every hour accounted for in
 `coverage`. A suspend/resume cycle creates a gap, not an outage.
+
+**Status:** implemented and verified in Linux CI (race tests, real `lastgasp serve` in the
+network-namespace lab, and a 60 s live soak) — see [`docs/phase-2.md`](docs/phase-2.md). The
+formal 7-day Pi + laptop soak and `install` on a real systemd host remain open hardware items.
 
 **Guardrails:** no incidents, no verdicts, no capture, no UI. `status` is a JSON snapshot.
 

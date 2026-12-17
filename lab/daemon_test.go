@@ -318,7 +318,12 @@ func TestLabDaemon(t *testing.T) {
 	afterDown := st.Probes["internet"].Failed
 
 	// --- recovery ---------------------------------------------------------------
+	// Bringing a link back up does not restore the routes the kernel flushed
+	// when it went down; a real network manager would. Put the LAN route and
+	// default route back the way the lab built them.
 	l.ip(l.nsClient, "link", "set", "lgc0", "up")
+	l.ip(l.nsClient, "route", "replace", "192.168.1.0/24", "dev", "lgc0", "src", "192.168.1.42")
+	l.ip(l.nsClient, "route", "replace", "default", "via", gatewayIP, "dev", "lgc0")
 	recoveredAt := time.Now()
 	st = waitStatus(t, 20*time.Second, "internet probes succeeding again after the link came back",
 		func() (daemon.Status, int) { return l.status(t, p.api) },

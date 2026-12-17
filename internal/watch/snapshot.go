@@ -102,6 +102,19 @@ func (s Snapshot) Active(override string) *Iface {
 			return ifc
 		}
 	}
+	// Last resort: name a non-loopback interface that still has an address even
+	// though it is down. When the cable is unplugged or Wi-Fi is disabled, the
+	// default route disappears and the interface is down, but "lgc0 is down" is
+	// a far more useful verdict than "no usable network interface".
+	for i := range s.Interfaces {
+		ifc := &s.Interfaces[i]
+		if ifc.Loopback {
+			continue
+		}
+		if len(ifc.Addrs) > 0 {
+			return ifc
+		}
+	}
 	return nil
 }
 

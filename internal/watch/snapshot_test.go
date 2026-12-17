@@ -55,6 +55,13 @@ func TestActiveInterfacePreference(t *testing.T) {
 		t.Errorf("fallback should skip eth0 (no carrier, no address) and pick wlan0: %+v", got)
 	}
 
+	// A down interface that still has an address is named, so the verdict can
+	// say "lgc0 is down" instead of "no usable network interface".
+	down := Snapshot{Interfaces: []Iface{{Name: "lgc0", Up: false, Carrier: false, Addrs: []string{"192.168.1.42/24"}}}}
+	if got := down.Active(""); got == nil || got.Name != "lgc0" {
+		t.Errorf("down interface with an address should be named: %+v", got)
+	}
+
 	// Only loopback left: nothing to test.
 	empty := Snapshot{Interfaces: []Iface{{Name: "lo", Up: true, Carrier: true, Loopback: true}}}
 	if got := empty.Active(""); got != nil {

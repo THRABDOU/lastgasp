@@ -258,11 +258,22 @@ func OfflineStatus(ctx context.Context, dbPath string) (Status, error) {
 	if err != nil {
 		return Status{}, fmt.Errorf("read coverage: %w", err)
 	}
-	since := now
+	// The offline window runs from the first recorded interval to the last
+	// recorded moment, not to the wall clock when status happened to be read:
+	// time since the daemon stopped is accounted for as a "not running" gap
+	// when the next daemon starts, and must not silently shrink coverage now.
+	since, until := now, now
 	if len(rows) > 0 {
 		since = rows[0].StartedAt
+		last := rows[len(rows)-1]
+		if !last.EndedAt.IsZero() {
+			until = last.EndedAt
+		}
+		if until.After(now) {
+			until = now
+		}
 	}
-	cov, err := st.CoverageSummary(ctx, since, now)
+	cov, err := st.CoverageSummary(ctx, since, until)
 	if err != nil {
 		return Status{}, fmt.Errorf("summarise coverage: %w", err)
 	}

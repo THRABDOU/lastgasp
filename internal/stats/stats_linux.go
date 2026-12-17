@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // rssBytes reads the resident set size from /proc/self/statm (field 2 is
@@ -24,4 +26,16 @@ func rssBytes() uint64 {
 		return 0
 	}
 	return pages * uint64(os.Getpagesize())
+}
+
+// cpuSeconds is the process's cumulative user+system CPU time across all its
+// threads, straight from getrusage(2). Go's /cpu/classes metric is an estimate
+// maintained by the runtime and is not dependable for the soak CPU gate.
+func cpuSeconds() float64 {
+	var ru unix.Rusage
+	if err := unix.Getrusage(unix.RUSAGE_SELF, &ru); err != nil {
+		return 0
+	}
+	return float64(ru.Utime.Sec) + float64(ru.Utime.Usec)/1e6 +
+		float64(ru.Stime.Sec) + float64(ru.Stime.Usec)/1e6
 }

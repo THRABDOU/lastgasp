@@ -139,7 +139,7 @@ func (l *lab) startServe(t *testing.T, dbPath string) *serveProc {
 // namespace and decodes the JSON snapshot it prints.
 func (l *lab) status(t *testing.T, addr string, extra ...string) (daemon.Status, int) {
 	t.Helper()
-	args := []string{"netns", "exec", l.nsClient, l.binary, "status", "--addr", addr}
+	args := []string{"ip", "netns", "exec", l.nsClient, l.binary, "status", "--addr", addr}
 	args = append(args, extra...)
 	return runStatus(t, args...)
 }

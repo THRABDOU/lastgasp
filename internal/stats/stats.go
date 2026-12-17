@@ -5,7 +5,6 @@ package stats
 
 import (
 	"runtime"
-	"runtime/metrics"
 	"time"
 )
 
@@ -57,15 +56,4 @@ func (r *Reader) Read() Snapshot {
 		s.UptimeS = 0
 	}
 	return s
-}
-
-// cpuSeconds reads Go's own cumulative CPU counter. runtime/metrics exposes it
-// on every platform, which avoids parsing /proc.
-func cpuSeconds() float64 {
-	samples := []metrics.Sample{{Name: "/cpu/classes/total:cpu-seconds"}}
-	metrics.Read(samples)
-	if samples[0].Value.Kind() == metrics.KindFloat64 {
-		return samples[0].Value.Float64()
-	}
-	return 0
 }

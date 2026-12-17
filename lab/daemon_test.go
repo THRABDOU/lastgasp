@@ -392,8 +392,10 @@ func TestLabDaemon(t *testing.T) {
 	if c := byLayer["app"]; c.OK == 0 || c.OK == c.Total {
 		t.Errorf("app stored counts = %+v, want both ok and failed probes across the fault", c)
 	}
-	if c := byLayer["gateway"]; c.OK == 0 || c.OK == c.Total {
-		t.Errorf("gateway stored counts = %+v, want ICMP ok before and failed during the outage", c)
+	// Gateway ICMP is skipped while the kernel has flushed the default route,
+	// so its stored evidence is its successes before the link went down.
+	if c := byLayer["gateway"]; c.OK == 0 || c.OK != c.Total {
+		t.Errorf("gateway stored counts = %+v, want the successful ICMP probes from before the fault", c)
 	}
 
 	rows, err := ro.RecentEvents(t.Context(), 1000)

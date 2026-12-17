@@ -22,6 +22,11 @@ const (
 	LayerInternet
 	LayerDNS
 	LayerApp
+
+	// LayerSystem is not a rung of the ladder. Lifecycle events (suspend,
+	// resume, clock steps) carry it so they cannot be mistaken for a network
+	// layer by the diagnosis rules.
+	LayerSystem
 )
 
 var layerNames = [...]string{
@@ -31,6 +36,7 @@ var layerNames = [...]string{
 	"internet",
 	"dns",
 	"app",
+	"system",
 }
 
 var layerDisplay = [...]string{
@@ -40,6 +46,18 @@ var layerDisplay = [...]string{
 	"INTERNET",
 	"DNS",
 	"APP",
+	"SYSTEM",
+}
+
+// ladderLayers is the ordered set of network layers. AllLayers returns exactly
+// these; LayerSystem is deliberately excluded so the ladder stays six rungs.
+var ladderLayers = [...]Layer{
+	LayerLink,
+	LayerAddress,
+	LayerGateway,
+	LayerInternet,
+	LayerDNS,
+	LayerApp,
 }
 
 // String returns the stable, lower-case identifier used in JSON and events.
@@ -88,11 +106,9 @@ func (l *Layer) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// AllLayers is the ladder order, lowest first.
+// AllLayers is the ladder order, lowest first. LayerSystem is not included.
 func AllLayers() []Layer {
-	out := make([]Layer, len(layerNames))
-	for i := range layerNames {
-		out[i] = Layer(i)
-	}
+	out := make([]Layer, len(ladderLayers))
+	copy(out, ladderLayers[:])
 	return out
 }

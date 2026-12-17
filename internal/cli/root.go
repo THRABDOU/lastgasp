@@ -48,6 +48,10 @@ func NewRoot() *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.AddCommand(newDoctorCmd())
+	root.AddCommand(newServeCmd())
+	root.AddCommand(newStatusCmd())
+	root.AddCommand(newInstallCmd())
+	root.AddCommand(newUninstallCmd())
 	root.AddCommand(newVersionCmd())
 	return root
 }

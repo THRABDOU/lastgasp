@@ -14,16 +14,26 @@ const (
 	KindProbeOK      = "probe.ok"
 	KindProbeFail    = "probe.fail"
 
+	// Phase 2: change events from the netlink watcher and the monitor.
+	KindLinkUp        = "link.up"
+	KindLinkDown      = "link.down"
+	KindAddressChange = "address.change"
+	KindRouteAdded    = "route.added"
+	KindRouteGone     = "route.removed"
+	KindNeighChange   = "neigh.change"
+	KindWifiChange    = "wifi.change"
+
+	// Lifecycle and coverage. These make "we were not watching" provable.
+	KindSuspend       = "system.suspend"
+	KindResume        = "system.resume"
+	KindClockStep     = "clock.step"
+	KindCoverageStart = "coverage.start"
+	KindCoverageStop  = "coverage.stop"
+	KindCoverageGap   = "coverage.gap"
+
 	// Reserved for later phases; listed here so the vocabulary stays in one place.
-	KindLinkUp      = "link.up"
-	KindLinkDown    = "link.down"
-	KindRouteAdded  = "route.added"
-	KindRouteGone   = "route.removed"
 	KindDHCPLease   = "dhcp.lease"
 	KindDHCPNAK     = "dhcp.nak"
-	KindSuspend     = "system.suspend"
-	KindResume      = "system.resume"
-	KindClockStep   = "clock.step"
 	KindStateChange = "state.change"
 )
 
@@ -33,7 +43,14 @@ const (
 	RoleInternet      = "internet"
 	RoleDNSConfigured = "dns-configured"
 	RoleDNSPublic     = "dns-public"
+	RoleApp           = "app"
 )
+
+// IsProbe reports whether e is a probe result. Probes become samples; every
+// other event is a state change and is stored in the timeline.
+func (e Event) IsProbe() bool {
+	return e.Kind == KindProbeOK || e.Kind == KindProbeFail
+}
 
 // Event is the only thing that flows through the system. Data is intentionally
 // loose: it is a map so new signals do not require a schema migration, and so a

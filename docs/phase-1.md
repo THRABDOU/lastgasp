@@ -1,13 +1,15 @@
 # Phase 1 build log — Foundations & `lastgasp doctor` (v0.1)
 
-Status: **implemented, unit-tested, cross-compiled; Linux lab verification still open**
-(needs a Linux box with root/netns; see "Open items" at the end).
+Status: **implemented, unit-tested, cross-compiled, and verified on a real Linux kernel by
+the network-namespace lab in GitHub Actions.** The formal exit gate passes: all five faults
+plus the healthy case are diagnosed correctly in about a second each. Real-hardware checks
+(Pi, physical default route, long soak) remain; see "Open items".
 
 ## What shipped
 
 | Deliverable | Where | Notes |
 | --- | --- | --- |
-| Go module, Apache-2.0, CI, GoReleaser, Makefile | root | CI: gofmt, vet, `go test -race`, linux amd64+arm64 builds, Linux test cross-compile |
+| Go module, Apache-2.0, CI, GoReleaser, Makefile | root | CI: gofmt, vet, `go test -race`, linux amd64+arm64 builds, Linux test cross-compile, netns lab |
 | `Event`, `Layer`, bounded fan-out `Bus`, clock abstraction | `internal/event` | Non-blocking publish; slow consumers drop and the drop is counted |
 | Read-only host snapshot | `internal/watch` | Linux: netlink links/addrs/route/neighbour + `/etc/resolv.conf`. Other OS: link/address only, marked `Partial` |
 | ICMP echo, TCP 443, DNS (UDP→TCP on truncation), classified errors | `internal/probe` | Every probe becomes `probe.ok` / `probe.fail` with role, proto, target, class |
@@ -16,6 +18,7 @@ Status: **implemented, unit-tested, cross-compiled; Linux lab verification still
 | Golden scenarios | `internal/diagnose/testdata/scenarios/` | 12 fixtures, each with expected layer, status, confidence, ruled-out list, verdict phrases |
 | Doctor orchestration + rendering | `internal/doctor` | Concurrent external probes, ARP read after gateway ping, text + JSON |
 | CLI | `internal/cli`, `cmd/lastgasp` | `lastgasp doctor [--json]`, `lastgasp version`; exit codes 0/1/2/3 |
+| Five-fault Linux lab | `lab/` | Real namespaces + veths + fake internet; runs the real binary as root in CI |
 
 ## Contract decisions made here (do not drift)
 
@@ -65,6 +68,42 @@ Every fixture is also replayed through a JSON round trip and must produce an ide
 (storage parity), and the ladder must agree with the verdict (broken layer ⇒ broken row; healthy
 ⇒ every row ok or skipped).
 
+## Linux lab verification (the exit gate)
+
+`lab/lab_test.go` builds a real topology out of Linux network namespaces and runs the actual
+`lastgasp doctor` binary inside it:
+
+```
+client 192.168.1.42/24 ── lgc0 ⇄ lgr0 ── router 192.168.1.1 / 10.0.0.1 ── lgr1 ⇄ lgi0 ── inet 10.0.0.2
+                                                                                     └── 203.0.113.0/24 on lo:
+                                                                                         .10:443, .11:443 (TCP)
+                                                                                         .53:53 public DNS
+                                                                                         .54:53 configured DNS
+```
+
+Faults are injected with `ip` only — no iptables, no extra daemons. TCP and DNS services are the
+test binary re-executed inside the namespaces as helper processes. The configured resolver is
+read through `LASTGASP_RESOLV_CONF`, which exists for this lab and unusual setups.
+
+Result on `ubuntu-latest` (kernel 6.x, iproute2 6.19, Go 1.27.5), run
+[50099844766](https://github.com/THRABDOU/lastgasp/actions/runs/50099844766):
+
+| Injected fault | Verdict | Time |
+| --- | --- | --- |
+| none (healthy) | `healthy` / none / high — "every layer that was tested answered" | 10 ms |
+| `ip link set lgc0 down` | `broken` / link / high — "Interface lgc0 is down (administratively down)." | 7 ms |
+| address flushed, 169.254.10.42/16 added | `broken` / address / high — "DHCP failed: … self-assigned address" | 7 ms |
+| gateway address removed from router | `broken` / gateway / high — "did not answer on the local network (ARP resolution failed)" | 1.0 s |
+| `blackhole 203.0.113.0/24` on router | `broken` / internet / high — "Everything beyond the router stopped answering" | 1.0 s |
+| configured DNS helper killed | `broken` / dns / high — "configured DNS resolver … not answering, but public DNS works" | 9 ms |
+
+The test also asserts process exit codes (0/2), report `exit_code`, confidence, and that each
+run finishes in under 5 s. It skips without root/iproute2, so `go test ./...` stays portable.
+
+A real bug this lab caught immediately: when the only interface went down, the doctor said
+"No usable network interface was found" instead of naming the interface. `watch.Active` now
+falls back to a down interface that still has an address, so the verdict names it.
+
 ## How to run
 
 ```sh
@@ -80,20 +119,29 @@ lastgasp doctor --timeout 1s --target 192.0.2.1:443 --target 192.0.2.2:443
 lastgasp doctor --no-icmp       # skip ICMP when raw sockets are not permitted
 ```
 
+```sh
+# The netns lab needs root and iproute2; CI runs exactly this.
+go build -o /tmp/lastgasp-lab-bin ./cmd/lastgasp
+go test -c -o /tmp/lastgasp-lab.test ./lab
+sudo env LASTGASP_BIN=/tmp/lastgasp-lab-bin /tmp/lastgasp-lab.test -test.v
+```
+
 Verified on Windows 11 (Go 1.27.5): build, vet, all tests, live run (partial platform),
 broken-path run (`exit 2`, honest "selective blocking" verdict), linux/amd64 and linux/arm64
 cross-builds, Linux test binaries compile.
 
-## Open items (need a Linux machine)
+Verified on GitHub Actions `ubuntu-latest` (Go 1.27.5): gofmt, vet, `go test -race`, both
+cross-builds, and the six-case network-namespace lab above.
 
-- [ ] Run `lastgasp doctor` live on Linux against a real default route (netlink path,
-      neighbour read after ping, configured resolver probe).
-- [ ] Create the five-fault network-namespace lab (`lab/`): cable down, no DHCP lease,
-      dead gateway ARP, upstream blackhole, dead resolver. Scripts are not written yet.
-- [ ] Verify `lastgasp doctor` names the broken layer in 5/5 lab faults in under 5 s (exit gate).
-- [ ] Confirm unprivileged ping socket works (`net.ipv4.ping_group_range`) and that the
-      fallback to `--no-icmp` degrades confidence as designed.
-- [ ] Enable GitHub Actions once the repo is pushed.
+## Open items (need real hardware, not just a kernel)
+
+- [ ] Run `lastgasp doctor` on a physical Linux box/Pi against a real ISP default route
+      (netlink path, neighbour read after ping, configured resolver probe).
+- [ ] Confirm unprivileged ping socket works (`net.ipv4.ping_group_range`) for a non-root
+      user, and that the fallback to `--no-icmp` degrades confidence as designed.
+- [x] Create the five-fault network-namespace lab (`lab/`).
+- [x] Verify `lastgasp doctor` names the broken layer in 5/5 lab faults in under 5 s (exit gate).
+- [x] Enable GitHub Actions (repo pushed; CI green, lab green).
 
 ## Carried into Phase 2
 

@@ -24,7 +24,7 @@ Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-
 
 | Phase | State | Log |
 | --- | --- | --- |
-| 1. Foundations & `lastgasp doctor` | **Implemented** — code, tests, CI, cross-builds done; Linux netns lab run still open | [`docs/phase-1.md`](docs/phase-1.md) |
+| 1. Foundations & `lastgasp doctor` | **Verified** — code, tests, CI, cross-builds, and the five-fault Linux netns lab all green | [`docs/phase-1.md`](docs/phase-1.md) |
 | 2. Always-on core | Not started | — |
 | 3. Detection & diagnosis | Not started | — |
 | 4. Flight recorder & evidence | Not started | — |
@@ -241,7 +241,8 @@ Every command that matters gets `--json`.
 
 **Exit gate:** in the namespace lab, `doctor` names the broken layer correctly in five faults
 (cable down, no DHCP lease, dead gateway ARP, upstream blackhole, dead resolver), finishes in
-under 5 s, and `--json` validates against the verdict schema.
+under 5 s, and `--json` validates against the verdict schema. **Met** — `lab/` runs on
+`ubuntu-latest` in CI; all six cases pass in ~1 s each (see `docs/phase-1.md`).
 
 **Guardrails:** no daemon, no SQLite, no capture, no UI. If a feature needs a database, it waits.
 

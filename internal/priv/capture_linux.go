@@ -70,6 +70,11 @@ func OpenCapture(iface string, promisc bool) (*CaptureSocket, error) {
 	// A bigger receive buffer means fewer kernel drops under load.
 	_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, 4<<20)
 	_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TIMESTAMPNS, 1)
+	// The read must never block forever: a daemon that is asked to stop
+	// closes the socket, and on Linux a close does not wake a thread stuck
+	// in receive on the same descriptor. A short receive timeout turns a
+	// quiet interface into ErrNoPacket, which lets Read notice the close.
+	_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Usec: 200_000})
 
 	addr := &unix.SockaddrLinklayer{
 		Protocol: htons(unix.ETH_P_ALL),
@@ -136,10 +141,10 @@ func (c *CaptureSocket) Filtered() bool { return c.filtered }
 //
 // The returned slice is only valid until the next call.
 func (c *CaptureSocket) Read() ([]byte, time.Time, error) {
-	if c.closed.Load() {
-		return nil, time.Time{}, os.ErrClosed
-	}
 	for {
+		if c.closed.Load() {
+			return nil, time.Time{}, os.ErrClosed
+		}
 		n, oobn, _, _, err := unix.Recvmsg(c.fd, c.buf, c.oob, 0)
 		if err != nil {
 			if errors.Is(err, unix.EINTR) {

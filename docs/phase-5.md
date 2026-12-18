@@ -149,7 +149,47 @@ under "Still open".
 
 ## Linux CI verification
 
-<!-- CI_RESULTS -->
+Run
+[`50337127770`](https://github.com/THRABDOU/lastgasp/actions/runs/50337127770) on
+`ubuntu-latest` at `f01d37d` (Go 1.27.5, Node 22): all five jobs green — `vet, test, build`
+in 1 m 25 s, the netns lab in 2 m 0 s, the package snapshot in 36 s, the 60-second live soak
+in 1 m 50 s, and the fuzz smoke in 2 m 29 s.
+
+- **vet, test, build**: web build and `web/dist` sync check, `go mod download all`, gofmt,
+  vet and `go test -race -count=1 ./...` all pass. The race run covers every package
+  including the new replay-parity tests (`TestReplayParity`,
+  `TestReplayIncidentMatchesTheStoredVerdict`, `TestIncidentEvidenceStopsAtEvidenceSeq` and
+  `TestVerdictEvidenceStopsAtItsPublishSequence`); `internal/daemon` took 8.952 s under
+  `-race`, `internal/store` 2.323 s, `internal/cli` 2.350 s, and the license audit
+  regenerated and matched all 48 modules. Both Linux builds (amd64/arm64) succeed and the
+  Linux test binaries compile, including `academy`, `audit` and `web`.
+- **linux network-namespace lab**: `TestLabCaptureFlightRecorder` passes in 32.01 s on a
+  real kernel: the ring recorded `seen=30 kept=24 filtered=6 bytes=1620 packets=24
+  segments=1` on `lgc0`; pulling the link opened incident `inc-1797611077331-link`,
+  restoring it recovered the incident, and the frozen capture was **1530 packets in 155588
+  bytes, 24 of them before the incident started**; the test checked the evidence hash and
+  size, parsed, exported, replayed (`open`, `--json`, `--html`) and redacted it with no
+  leak. `TestLabDaemon` (5.41 s) passes, `TestLabIncidents` (32.03 s) passes the live open →
+  recovered cycle, `TestLabIncidentUnknownAfterRestart` (1.09 s) checks the daemon restart
+  gap, and all six `TestLabFaults` subtests (3.04 s total, verdicts in 9 ms–1.01 s) pass.
+- **short soak (60 s live daemon)**: `scripts/soak.sh --duration 60s --interval 5s
+  --warmup 15s` reports PASS: 12 status samples over 55 s after warmup, peak RSS 32.2 MB
+  (limit 50 MB), peak 39 goroutines, idle CPU 0.18% of one core (limit 1.00%), slowest DB
+  flush 1 ms (limit 1000 ms) with 0 errors and 0 dropped rows, 0 bus drops, 0 watcher
+  restarts, last sample 32 probes ok / 0 failed, 0 incidents recorded and 0 open, coverage
+  watching 60 s with 0 gaps and 100.00% covered, 1/1 hours accounted for, and 12/12 status
+  samples with open coverage.
+- **package (goreleaser snapshot)**: GoReleaser v2.20.6 builds the `0.0.1-next` snapshot
+  (2 tar.gz, 2 deb, 2 rpm, `checksums.txt`); `sha256sum -c checksums.txt` verifies all six
+  packages (`OK`). The amd64 tarball listing (8.5M) contains `lastgasp`, `LICENSE`,
+  `README.md`, every `docs/*.md` including `docs/phase-5.md`, `docs/demo.gif`,
+  `examples/README.md` and `examples/demo.gasp`; `dpkg-deb -c` on the amd64 `.deb` confirms
+  `/usr/bin/lastgasp` plus the same files under `/usr/share/doc/lastgasp/`. The
+  `lastgasp-snapshot` artifact bundle (7 files, 51,487,460 bytes) uploads successfully.
+- **fuzz smoke**: all five targets run for 8 s and pass with no crashes: `FuzzReadPcapng`
+  119,992 execs (package 8.475 s), `FuzzParseFrame` 199,022 execs (8.101 s),
+  `FuzzRedactorFrame` 122,777 execs (8.147 s), `FuzzRead` 11,628 execs (9.073 s), and
+  `FuzzEvaluate` 176,301 execs (8.345 s).
 
 ## Still open (real humans / hardware / release)
 

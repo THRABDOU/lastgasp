@@ -34,15 +34,23 @@ func (o PcapngOptions) withDefaults() PcapngOptions {
 // and in tcpdump: the format is the one everybody already has tools for.
 func WritePcapng(w io.Writer, pkts []Packet, opts PcapngOptions) error {
 	opts = opts.withDefaults()
-	iface := pcapgo.DefaultNgInterface
-	iface.Name = opts.Interface
-	iface.LinkType = layers.LinkTypeEthernet
-	iface.Filter = opts.Filter
-	iface.Description = "LastGasp flight recorder capture"
-
-	section := pcapgo.DefaultNgWriterOptions.SectionInfo
-	section.Application = opts.Application
-	section.Comment = opts.Comment
+	// Build the section and interface headers from explicit fields rather than
+	// pcapgo.DefaultNgWriterOptions / DefaultNgInterface: those carry
+	// runtime.GOOS and runtime.GOARCH, which would make the file bytes depend
+	// on the machine that wrote them. An incident capture is evidence, and the
+	// same incident must hash the same everywhere.
+	iface := pcapgo.NgInterface{
+		Name:                opts.Interface,
+		Filter:              opts.Filter,
+		Description:         "LastGasp flight recorder capture",
+		LinkType:            layers.LinkTypeEthernet,
+		SnapLength:          0, // unlimited
+		TimestampResolution: 9, // nanoseconds, matching time.Time
+	}
+	section := pcapgo.NgSectionInfo{
+		Application: opts.Application,
+		Comment:     opts.Comment,
+	}
 
 	nw, err := pcapgo.NewNgWriterInterface(w, iface, pcapgo.NgWriterOptions{SectionInfo: section})
 	if err != nil {

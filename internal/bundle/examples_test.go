@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -213,6 +215,83 @@ func buildDemoBundle(t *testing.T) ([]byte, *Bundle, Options) {
 	return buf.Bytes(), b, opts
 }
 
+// describeBundleDiff explains how two .gasp archives differ: which entry
+// changed, whether its uncompressed content changed or only the compressed
+// bytes, and where the first content byte differs.
+func describeBundleDiff(committed, fresh []byte) string {
+	za, errA := zip.NewReader(bytes.NewReader(committed), int64(len(committed)))
+	zb, errB := zip.NewReader(bytes.NewReader(fresh), int64(len(fresh)))
+	if errA != nil || errB != nil {
+		return fmt.Sprintf("zip open: committed err=%v, fresh err=%v", errA, errB)
+	}
+	read := func(f *zip.File) []byte {
+		rc, err := f.Open()
+		if err != nil {
+			return nil
+		}
+		defer rc.Close()
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(rc)
+		return buf.Bytes()
+	}
+	byA := map[string]*zip.File{}
+	byB := map[string]*zip.File{}
+	var names []string
+	for _, f := range za.File {
+		byA[f.Name] = f
+		names = append(names, f.Name)
+	}
+	for _, f := range zb.File {
+		byB[f.Name] = f
+		if _, ok := byA[f.Name]; !ok {
+			names = append(names, f.Name)
+		}
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, n := range names {
+		fa, oka := byA[n]
+		fb, okb := byB[n]
+		if !oka || !okb {
+			fmt.Fprintf(&b, "  %s: only in committed=%v only in fresh=%v\n", n, oka, okb)
+			continue
+		}
+		da, db := read(fa), read(fb)
+		same := bytes.Equal(da, db)
+		fmt.Fprintf(&b, "  %s: content equal=%v (uncompressed %d vs %d, crc %08x vs %08x, compressed %d vs %d)\n",
+			n, same, fa.UncompressedSize64, fb.UncompressedSize64, fa.CRC32, fb.CRC32, fa.CompressedSize64, fb.CompressedSize64)
+		if !same {
+			n := len(da)
+			if len(db) < n {
+				n = len(db)
+			}
+			off := n
+			for i := 0; i < n; i++ {
+				if da[i] != db[i] {
+					off = i
+					break
+				}
+			}
+			lo := off - 40
+			if lo < 0 {
+				lo = 0
+			}
+			hiA, hiB := off+40, off+40
+			if hiA > len(da) {
+				hiA = len(da)
+			}
+			if hiB > len(db) {
+				hiB = len(db)
+			}
+			if lo > hiA {
+				lo = hiA
+			}
+			fmt.Fprintf(&b, "    first diff at %d:\n    committed: %q\n    fresh:     %q\n", off, da[lo:hiA], db[lo:hiB])
+		}
+	}
+	return b.String()
+}
+
 func TestDemoBundleIsDeterministicAndCommitted(t *testing.T) {
 	fresh, _, opts := buildDemoBundle(t)
 	// A second build must be byte-identical.
@@ -236,7 +315,8 @@ func TestDemoBundleIsDeterministicAndCommitted(t *testing.T) {
 		t.Fatalf("read committed examples/demo.gasp: %v (run UPDATE_EXAMPLES=1 go test ./internal/bundle -run TestDemoBundle)", err)
 	}
 	if !bytes.Equal(committed, fresh) {
-		t.Fatalf("examples/demo.gasp is out of date (%d bytes on disk, %d freshly built).\nRun: UPDATE_EXAMPLES=1 go test ./internal/bundle -run TestDemoBundle", len(committed), len(fresh))
+		t.Fatalf("examples/demo.gasp is out of date (%d bytes on disk, %d freshly built).\nRun: UPDATE_EXAMPLES=1 go test ./internal/bundle -run TestDemoBundle\n%s",
+			len(committed), len(fresh), describeBundleDiff(committed, fresh))
 	}
 
 	b, err := ReadFile(path, Limits{})

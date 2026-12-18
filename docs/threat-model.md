@@ -169,12 +169,14 @@ reviewed with that in mind.
 
 ### 6. Supply chain (`internal/audit/deps_test.go`, `docs/dependencies.md`)
 
-- Every Go module in the build list that has source in the module cache is
-  audited: the module's own license file is read and classified by text, and the
-  detected license must be on the allowlist (Apache-2.0, MIT, BSD-2-Clause,
-  BSD-3-Clause, ISC, MPL-2.0, Unlicense, CC0-1.0). Missing, unknown or
-  non-allowlisted licenses fail the test.
-- `docs/dependencies.md` is generated from `go list -m -json all` and a test
+- Every Go module in the build list (`go list -m all`) is audited, including test-only
+  modules of dependencies: if the module cache lacks any of them the test runs
+  `go mod download all` first, and a module still missing is a failure rather than a
+  skip. The module's own license file is read and classified by text, and the detected
+  license must be on the allowlist (Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC,
+  MPL-2.0, Unlicense, CC0-1.0). Missing, unknown or non-allowlisted licenses fail the
+  test.
+- `docs/dependencies.md` is generated from `go list -m -json all` (48 modules) and a test
   fails if the committed table drifts.
 - The frontend has a committed lockfile (`web/package-lock.json`), `npm ci` in
   CI, is built and embedded at release time, and serves no third-party runtime

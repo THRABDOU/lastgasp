@@ -27,7 +27,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: go mod download
-        run: go mod download
+        run: go mod download all
 
       - name: web build and dist in sync
         run: |

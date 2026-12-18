@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"net/netip"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -281,6 +282,35 @@ func TestPcapngRoundTrip(t *testing.T) {
 		}
 		if back[i].OrigLen != frames[i].OrigLen {
 			t.Fatalf("packet %d: length %d, want %d", i, back[i].OrigLen, frames[i].OrigLen)
+		}
+	}
+}
+
+func TestPcapngIsPlatformIndependent(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	pkt := Packet{
+		At:      now,
+		Data:    eth(macB, macA, EtherTypeARP, make([]byte, 28)),
+		OrigLen: 42,
+		Iface:   "eth0",
+		Note:    "arp",
+	}
+	write := func() []byte {
+		var buf bytes.Buffer
+		if err := WritePcapng(&buf, []Packet{pkt}, PcapngOptions{Interface: "eth0", Comment: "test"}); err != nil {
+			t.Fatalf("WritePcapng: %v", err)
+		}
+		return buf.Bytes()
+	}
+	first, second := write(), write()
+	if !bytes.Equal(first, second) {
+		t.Fatal("two writes of the same packets differ")
+	}
+	// The bytes must not embed the machine that wrote them, or two people
+	// exporting the same incident would get different hashes.
+	for _, host := range []string{runtime.GOOS, runtime.GOARCH} {
+		if bytes.Contains(first, []byte(host)) {
+			t.Errorf("pcapng embeds host value %q", host)
 		}
 	}
 }

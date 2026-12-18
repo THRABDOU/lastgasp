@@ -526,6 +526,75 @@ func TestDegradationDoesNotOpenWhileTheLinkIsDown(t *testing.T) {
 	}
 }
 
+func TestVerdictEvidenceStopsAtItsPublishSequence(t *testing.T) {
+	e := New(Config{})
+	seq := uint64(0)
+	feed := func(ev event.Event) Step {
+		seq++
+		ev.Seq = seq
+		return e.Handle(ev)
+	}
+	feed(linkState(base, true, true))
+	feed(addrState(base, "192.168.1.42/24"))
+	feed(gwState(base, true))
+
+	var opened store.Incident
+	var at time.Time
+	for i := 0; i < 4; i++ {
+		at = base.Add(time.Duration(5+i*5) * time.Second)
+		step := feed(probe(at, event.LayerInternet, event.RoleInternet,
+			"1.1.1.1:443", fmt.Sprintf("c%d", i+1), false, 0))
+		if inc, ok := incidentFor(step, event.LayerInternet); ok {
+			opened = inc
+		}
+	}
+	if opened.EvidenceSeq == 0 {
+		t.Fatalf("opened incident has no EvidenceSeq: %+v", opened)
+	}
+	if opened.EvidenceSeq != seq {
+		t.Fatalf("EvidenceSeq = %d, want the trigger's publish seq %d", opened.EvidenceSeq, seq)
+	}
+	triggerSeq := opened.EvidenceSeq
+
+	// A gateway probe that finishes in the same millisecond but is published
+	// later must not appear in the stored verdict's evidence.
+	gwAtSame := event.New(at, "eth0", event.LayerGateway, event.KindProbeOK, map[string]any{
+		"layer": "gateway", "role": event.RoleGateway, "proto": "icmp", "target": "192.168.1.1",
+		"ok": true, "latency_ms": 4.0,
+		"at_marker": "published after the verdict",
+	})
+	feed(gwAtSame)
+	if got := e.evidence(opened); len(got) != 0 && got[len(got)-1].At.Equal(at) && got[len(got)-1].Layer == event.LayerGateway {
+		t.Fatalf("later publish leaked into the earlier verdict's evidence: %+v", got)
+	}
+	for _, ev := range e.evidence(opened) {
+		if ev.Seq > triggerSeq {
+			t.Fatalf("evidence includes seq %d after cutoff %d", ev.Seq, triggerSeq)
+		}
+	}
+
+	// When a later failure updates the same incident, its new verdict includes
+	// the same-millisecond gateway probe because it is now before the cutoff.
+	step := feed(probe(at, event.LayerInternet, event.RoleInternet,
+		"1.1.1.1:443", "c4", false, 0))
+	updated, ok := incidentFor(step, event.LayerInternet)
+	if !ok {
+		t.Fatalf("no incident update after another failure")
+	}
+	if updated.EvidenceSeq != seq {
+		t.Fatalf("updated EvidenceSeq = %d, want %d", updated.EvidenceSeq, seq)
+	}
+	seenGateway := false
+	for _, ev := range e.evidence(updated) {
+		if ev.Layer == event.LayerGateway && ev.At.Equal(at) {
+			seenGateway = true
+		}
+	}
+	if !seenGateway {
+		t.Errorf("updated verdict evidence does not include the same-millisecond gateway probe")
+	}
+}
+
 func TestVerdictCanBeRecomputedFromTheSameEvents(t *testing.T) {
 	e := New(Config{})
 	healthyContext(e, base)

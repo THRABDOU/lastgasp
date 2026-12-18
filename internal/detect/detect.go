@@ -226,6 +226,11 @@ type Engine struct {
 	probeEvents []event.Event
 	retaining   bool
 
+	// lastSeq is the publish sequence of the event currently being handled.
+	// Every verdict computed during Handle records it as the incident's
+	// EvidenceSeq, so replay stops at exactly the evidence the verdict saw.
+	lastSeq uint64
+
 	// Network identity for baselines.
 	network   string
 	baselines map[string]*baseline
@@ -354,6 +359,7 @@ func (e *Engine) Handle(ev event.Event) Step {
 	}
 
 	// The event is evidence before it is judged.
+	e.lastSeq = ev.Seq
 	e.keep(ev)
 
 	if ev.IsProbe() {
@@ -1131,8 +1137,11 @@ func FinalizeVerdict(v diagnose.Verdict, inc store.Incident) diagnose.Verdict {
 }
 
 // finishVerdict judges an incident with the evidence the engine holds and
-// stores the result with it.
+// stores the result with it. EvidenceSeq pins the judgment to the event being
+// handled: events published later, even in the same millisecond, are not
+// evidence this verdict saw.
 func (e *Engine) finishVerdict(inc *store.Incident) {
+	inc.EvidenceSeq = e.lastSeq
 	v := VerdictFor(*inc, e.evidence(*inc))
 	inc.Verdict = marshalVerdict(v)
 }
@@ -1150,6 +1159,9 @@ func (e *Engine) evidence(inc store.Incident) []event.Event {
 		if ev.IsProbe() {
 			continue
 		}
+		if ev.Seq > inc.EvidenceSeq {
+			continue
+		}
 		if ev.At.Before(inc.WindowFrom) || ev.At.After(hi) {
 			continue
 		}
@@ -1161,6 +1173,9 @@ func (e *Engine) evidence(inc store.Incident) []event.Event {
 	}
 	for _, ev := range e.probeEvents {
 		if !ev.IsProbe() {
+			continue
+		}
+		if ev.Seq > inc.EvidenceSeq {
 			continue
 		}
 		if ev.At.Before(lo) || ev.At.After(hi) {

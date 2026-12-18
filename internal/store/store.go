@@ -24,7 +24,7 @@ import (
 )
 
 // SchemaVersion is the version this binary migrates a database to.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // ErrNoDatabase means a read-only open found no database file.
 var ErrNoDatabase = errors.New("store: no database at that path")
@@ -54,6 +54,7 @@ type Store struct {
 
 type sampleRow struct {
 	at        int64 // unix milliseconds
+	seq       int64
 	layer     string
 	role      string
 	proto     string
@@ -67,6 +68,7 @@ type sampleRow struct {
 
 type eventRow struct {
 	at    int64
+	seq   int64
 	layer string
 	kind  string
 	iface string
@@ -267,6 +269,18 @@ var migrations = []migration{{
 		)`,
 		`CREATE UNIQUE INDEX evidence_incident_kind ON evidence(incident_id, kind)`,
 	},
+}, {
+	// Phase 5: a global publish sequence for evidence rows, and the sequence
+	// each incident verdict was judged through. Millisecond timestamps tie,
+	// so a timestamp-only evidence window can include events that arrived
+	// after the detector computed the verdict; the sequence makes the live
+	// and replayed evidence sets identical by construction.
+	version: 4,
+	stmts: []string{
+		`ALTER TABLE samples ADD COLUMN seq INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE events ADD COLUMN seq INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE incidents ADD COLUMN evidence_seq INTEGER NOT NULL DEFAULT 0`,
+	},
 }}
 
 func migrate(db *sql.DB) error {
@@ -329,6 +343,7 @@ func (s *Store) Append(ev event.Event) {
 	if ev.IsProbe() {
 		s.samples = append(s.samples, sampleRow{
 			at:        ms,
+			seq:       int64(ev.Seq),
 			layer:     ev.Layer.String(),
 			role:      ev.Str("role"),
 			proto:     ev.Str("proto"),
@@ -349,6 +364,7 @@ func (s *Store) Append(ev event.Event) {
 	}
 	s.events = append(s.events, eventRow{
 		at:    ms,
+		seq:   int64(ev.Seq),
 		layer: ev.Layer.String(),
 		kind:  ev.Kind,
 		iface: ev.Iface,
@@ -417,8 +433,8 @@ func (s *Store) write(ctx context.Context, samples []sampleRow, events []eventRo
 
 	if len(samples) > 0 {
 		ins, err := tx.PrepareContext(ctx, `INSERT INTO samples
-			(at, layer, role, proto, target, ok, latency_ms, class, error, iface)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			(at, seq, layer, role, proto, target, ok, latency_ms, class, error, iface)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return fmt.Errorf("store: prepare sample insert: %w", err)
 		}
@@ -438,7 +454,7 @@ func (s *Store) write(ctx context.Context, samples []sampleRow, events []eventRo
 			if r.ok {
 				ok = 1
 			}
-			if _, err := ins.ExecContext(ctx, r.at, r.layer, r.role, r.proto, r.target, ok,
+			if _, err := ins.ExecContext(ctx, r.at, r.seq, r.layer, r.role, r.proto, r.target, ok,
 				r.latencyMs, r.class, r.errText, r.iface); err != nil {
 				return fmt.Errorf("store: insert sample: %w", err)
 			}
@@ -453,13 +469,13 @@ func (s *Store) write(ctx context.Context, samples []sampleRow, events []eventRo
 	}
 
 	if len(events) > 0 {
-		ins, err := tx.PrepareContext(ctx, `INSERT INTO events (at, layer, kind, iface, data)
-			VALUES (?, ?, ?, ?, ?)`)
+		ins, err := tx.PrepareContext(ctx, `INSERT INTO events (at, seq, layer, kind, iface, data)
+			VALUES (?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return fmt.Errorf("store: prepare event insert: %w", err)
 		}
 		for _, r := range events {
-			if _, err := ins.ExecContext(ctx, r.at, r.layer, r.kind, r.iface, r.data); err != nil {
+			if _, err := ins.ExecContext(ctx, r.at, r.seq, r.layer, r.kind, r.iface, r.data); err != nil {
 				return fmt.Errorf("store: insert event: %w", err)
 			}
 		}

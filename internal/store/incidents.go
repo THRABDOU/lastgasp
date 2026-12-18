@@ -53,6 +53,11 @@ type Incident struct {
 	Network       string          `json:"network,omitempty"`
 	Verdict       json.RawMessage `json:"verdict"`
 	UpdatedAt     time.Time       `json:"updated_at,omitzero"`
+	// EvidenceSeq is the daemon publish sequence the stored verdict was
+	// judged through; replay ignores later rows even when they share its
+	// millisecond timestamp. Hidden from JSON so the API and bundle contract
+	// stay unchanged; a zero value means "legacy rows, timestamp window only".
+	EvidenceSeq uint64 `json:"-"`
 }
 
 // schemaHasIncidents reports whether this database has the v2 incidents
@@ -97,8 +102,8 @@ func (s *Store) UpsertIncident(ctx context.Context, inc Incident) error {
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO incidents
 		(id, kind, layer, phase, started_at, drop_started_at, last_failure_at, ended_at, closed_at, drops,
-		 close_reason, coverage_gap, window_from, window_to, network, verdict, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 close_reason, coverage_gap, window_from, window_to, network, verdict, updated_at, evidence_seq)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			kind             = excluded.kind,
 			layer            = excluded.layer,
@@ -115,11 +120,12 @@ func (s *Store) UpsertIncident(ctx context.Context, inc Incident) error {
 			window_to        = excluded.window_to,
 			network          = excluded.network,
 			verdict          = excluded.verdict,
-			updated_at       = excluded.updated_at`,
+			updated_at       = excluded.updated_at,
+			evidence_seq     = excluded.evidence_seq`,
 		inc.ID, inc.Kind, inc.Layer, inc.Phase, inc.StartedAt.UnixMilli(), inc.DropStartedAt.UnixMilli(),
 		inc.LastFailureAt.UnixMilli(), ms(inc.EndedAt), ms(inc.ClosedAt), inc.Drops, inc.CloseReason,
 		boolInt(inc.CoverageGap), inc.WindowFrom.UnixMilli(), inc.WindowTo.UnixMilli(), inc.Network,
-		string(verdict), updated.UnixMilli())
+		string(verdict), updated.UnixMilli(), int64(inc.EvidenceSeq))
 	if err != nil {
 		return fmt.Errorf("store: upsert incident %s: %w", inc.ID, err)
 	}
@@ -136,7 +142,9 @@ func boolInt(b bool) int {
 const incidentColumns = `id, kind, layer, phase, started_at, drop_started_at, last_failure_at, ended_at, closed_at,
 	drops, close_reason, coverage_gap, window_from, window_to, network, verdict, updated_at`
 
-func scanIncident(scan func(dest ...any) error) (Incident, error) {
+const incidentColumnsV4 = incidentColumns + `, evidence_seq`
+
+func scanIncident(scan func(dest ...any) error, withSeq bool) (Incident, error) {
 	var (
 		inc                            Incident
 		started, dropStarted, lastFail int64
@@ -145,11 +153,19 @@ func scanIncident(scan func(dest ...any) error) (Incident, error) {
 		updated                        int64
 		drops, gap                     int
 		verdict                        string
+		evidenceSeq                    int64
 	)
-	if err := scan(&inc.ID, &inc.Kind, &inc.Layer, &inc.Phase, &started, &dropStarted, &lastFail,
+	dest := []any{&inc.ID, &inc.Kind, &inc.Layer, &inc.Phase, &started, &dropStarted, &lastFail,
 		&ended, &closed, &drops, &inc.CloseReason, &gap, &windowFrom, &windowTo,
-		&inc.Network, &verdict, &updated); err != nil {
+		&inc.Network, &verdict, &updated}
+	if withSeq {
+		dest = append(dest, &evidenceSeq)
+	}
+	if err := scan(dest...); err != nil {
 		return Incident{}, err
+	}
+	if evidenceSeq > 0 {
+		inc.EvidenceSeq = uint64(evidenceSeq)
 	}
 	inc.StartedAt = time.UnixMilli(started).UTC()
 	inc.DropStartedAt = time.UnixMilli(dropStarted).UTC()
@@ -173,11 +189,15 @@ func scanIncident(scan func(dest ...any) error) (Incident, error) {
 }
 
 func (s *Store) incidentQuery(ctx context.Context, where string, args ...any) ([]Incident, error) {
-	ok, err := s.schemaHasIncidents(ctx)
-	if err != nil || !ok {
+	v, err := s.SchemaVersionOf(ctx)
+	if err != nil || v < 2 {
 		return nil, err
 	}
-	query := `SELECT ` + incidentColumns + ` FROM incidents ` + where
+	cols, withSeq := incidentColumns, false
+	if v >= 4 {
+		cols, withSeq = incidentColumnsV4, true
+	}
+	query := `SELECT ` + cols + ` FROM incidents ` + where
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: query incidents: %w", err)
@@ -185,7 +205,7 @@ func (s *Store) incidentQuery(ctx context.Context, where string, args ...any) ([
 	defer rows.Close()
 	var out []Incident
 	for rows.Next() {
-		inc, err := scanIncident(rows.Scan)
+		inc, err := scanIncident(rows.Scan, withSeq)
 		if err != nil {
 			return nil, fmt.Errorf("store: scan incident: %w", err)
 		}
@@ -223,8 +243,11 @@ func (s *Store) OpenIncidents(ctx context.Context) ([]Incident, error) {
 
 // IncidentEvidence reconstructs, from the database alone, exactly the event
 // stream the detector used to compute an incident's verdict: state events in
-// [WindowFrom, EndedAt] and probe samples in [DropStartedAt, EndedAt], in the
-// canonical order (event.Less); an incident with no EndedAt uses WindowTo. A
+// [WindowFrom, EndedAt] and probe samples in [DropStartedAt, EndedAt], both
+// up to the incident's EvidenceSeq, in the canonical order (event.Less); an
+// incident with no EndedAt uses WindowTo. The sequence cutoff matters because
+// millisecond timestamps tie: events sharing EndedAt's millisecond that were
+// published after the verdict was computed are not evidence it used. A
 // verdict recomputed from this stream must equal the verdict the detector
 // stored when it closed the incident.
 func (s *Store) IncidentEvidence(ctx context.Context, inc Incident) ([]event.Event, error) {
@@ -237,10 +260,31 @@ func (s *Store) IncidentEvidence(ctx context.Context, inc Incident) ([]event.Eve
 	if inc.DropStartedAt.IsZero() {
 		smLo = inc.StartedAt.UnixMilli()
 	}
+	version, err := s.SchemaVersionOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []event.Event
 
-	evRows, err := s.db.QueryContext(ctx, `SELECT at, layer, kind, iface, data FROM events
-		WHERE at >= ? AND at <= ? ORDER BY at, id`, evLo, evHi)
+	evQuery := `SELECT at, layer, kind, iface, data FROM events
+		WHERE at >= ? AND at <= ? ORDER BY at, id`
+	evArgs := []any{evLo, evHi}
+	smQuery := `SELECT at, layer, role, proto, target, ok, latency_ms, class, error, iface
+		FROM samples WHERE at >= ? AND at <= ? ORDER BY at, id`
+	smArgs := []any{smLo, smHi}
+	if version >= 4 {
+		// Old rows migrated from v3 and rows written straight to the store
+		// (the restart coverage gap) carry seq 0 and are always included in
+		// their timestamp window.
+		evQuery = `SELECT at, layer, kind, iface, data FROM events
+			WHERE at >= ? AND at <= ? AND seq <= ? ORDER BY at, id`
+		evArgs = []any{evLo, evHi, int64(inc.EvidenceSeq)}
+		smQuery = `SELECT at, layer, role, proto, target, ok, latency_ms, class, error, iface
+			FROM samples WHERE at >= ? AND at <= ? AND seq <= ? ORDER BY at, id`
+		smArgs = []any{smLo, smHi, int64(inc.EvidenceSeq)}
+	}
+
+	evRows, err := s.db.QueryContext(ctx, evQuery, evArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("store: evidence events: %w", err)
 	}
@@ -272,8 +316,7 @@ func (s *Store) IncidentEvidence(ctx context.Context, inc Incident) ([]event.Eve
 		return nil, err
 	}
 
-	sRows, err := s.db.QueryContext(ctx, `SELECT at, layer, role, proto, target, ok, latency_ms, class, error, iface
-		FROM samples WHERE at >= ? AND at <= ? ORDER BY at, id`, smLo, smHi)
+	sRows, err := s.db.QueryContext(ctx, smQuery, smArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("store: evidence samples: %w", err)
 	}
@@ -329,4 +372,28 @@ func (s *Store) IncidentEvidence(ctx context.Context, inc Incident) ([]event.Eve
 		return event.Less(out[i], out[j])
 	})
 	return out, nil
+}
+
+// MaxSeq returns the highest publish sequence already stored, so a restarted
+// daemon continues the sequence instead of reusing numbers that older
+// incidents refer to.
+func (s *Store) MaxSeq(ctx context.Context) (uint64, error) {
+	version, err := s.SchemaVersionOf(ctx)
+	if err != nil || version < 4 {
+		return 0, err
+	}
+	var sampleMax, eventMax int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM samples`).Scan(&sampleMax); err != nil {
+		return 0, fmt.Errorf("store: max sample seq: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&eventMax); err != nil {
+		return 0, fmt.Errorf("store: max event seq: %w", err)
+	}
+	if eventMax > sampleMax {
+		sampleMax = eventMax
+	}
+	if sampleMax < 0 {
+		return 0, nil
+	}
+	return uint64(sampleMax), nil
 }

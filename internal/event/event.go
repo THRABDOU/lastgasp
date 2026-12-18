@@ -66,6 +66,12 @@ type Event struct {
 	// it is never evidence, so it is not stored and never reaches a verdict.
 	Cycle string         `json:"cycle,omitempty"`
 	Data  map[string]any `json:"data,omitempty"`
+	// Seq is the daemon's global publish order. Millisecond timestamps tie
+	// routinely (two probes finishing in the same millisecond), so an
+	// incident's verdict records the last Seq it was judged with and replay
+	// stops at the same row even when later rows share its timestamp. It is
+	// transport ordering only and never appears in stored JSON or bundles.
+	Seq uint64 `json:"-"`
 }
 
 // New builds an event with a small amount of ceremony.

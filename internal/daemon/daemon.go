@@ -190,6 +190,12 @@ type Daemon struct {
 	forceSnapshot atomic.Bool
 	// cycleSeq numbers the probe rounds.
 	cycleSeq atomic.Uint64
+	// emitMu serializes publication so every subscriber observes events in
+	// the same order, and eventSeq is the resulting global publish sequence.
+	// Store rows carry it and each verdict records the sequence it saw, which
+	// is what makes replay exact when timestamps tie.
+	emitMu   sync.Mutex
+	eventSeq uint64
 }
 
 // New opens the database and wires the pieces. It does not start watching;
@@ -274,6 +280,10 @@ func (d *Daemon) jobs() []schedule.Job {
 }
 
 func (d *Daemon) emit(ev event.Event) {
+	d.emitMu.Lock()
+	defer d.emitMu.Unlock()
+	d.eventSeq++
+	ev.Seq = d.eventSeq
 	d.bus.Publish(ev)
 }
 
@@ -289,6 +299,16 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if _, err := d.st.BeginWatching(ctx, start, 0, "daemon start"); err != nil {
 		d.st.Close()
 		return err
+	}
+
+	// Continue the publish sequence where the previous run stopped so older
+	// incidents' EvidenceSeq cutoffs stay meaningful.
+	if maxSeq, err := d.st.MaxSeq(ctx); err == nil {
+		d.emitMu.Lock()
+		if maxSeq > d.eventSeq {
+			d.eventSeq = maxSeq
+		}
+		d.emitMu.Unlock()
 	}
 
 	// The time between two runs was not watched. Record that hole and close

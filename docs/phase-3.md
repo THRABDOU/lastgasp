@@ -41,10 +41,14 @@ zero false incidents** is a real-hardware item and has not been run yet; see "Op
 - **The verdict is frozen at the last failure.** The evidence window ends at the incident's own
   last failure, so a recovery snapshot cannot flip a broken incident to healthy.
 - **Evidence windows are exact.** State events in `[WindowFrom, EndedAt]`, probe samples in
-  `[DropStartedAt, EndedAt]`, both in the canonical order (`event.Less`). `WindowFrom` is the
-  incident start minus 10 minutes, never older than the oldest event the detector still holds.
-  `store.IncidentEvidence` uses exactly the same ranges, which is what makes replay parity a
-  property of the code rather than a hope.
+  `[DropStartedAt, EndedAt]`, both in the canonical order (`event.Less`) and both cut off at
+  the incident's `EvidenceSeq` (the daemon's global publish sequence, hidden from JSON;
+  schema v4). Millisecond timestamps tie routinely when two probes finish at once, so the
+  timestamp bounds alone could admit an event published after the verdict was computed; the
+  sequence cutoff keeps the live evidence set and the replayed one identical.
+  `WindowFrom` is the incident start minus 10 minutes, never older than the oldest event the
+  detector still holds. `store.IncidentEvidence` uses exactly the same ranges and sequence
+  cutoff, which is what makes replay parity a property of the code rather than a hope.
 - **A gap is never a recovery.** Suspend, clock step, coverage gap and daemon restart close open
   incidents as `unknown` with `coverage_gap: true` and extend the window to the moment of the
   gap, so the gap event itself is part of the evidence.

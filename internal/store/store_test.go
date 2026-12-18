@@ -349,7 +349,7 @@ func openOldSchema(t *testing.T, path string, n int) *sql.DB {
 	return db
 }
 
-func TestMigrationV1ToV3(t *testing.T) {
+func TestMigrationV1ToLatest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lastgasp.db")
 	db := openOldSchema(t, path, 1)
 	ms := t0.UnixMilli()
@@ -390,7 +390,7 @@ func TestMigrationV1ToV3(t *testing.T) {
 	if err != nil || len(nets) != 1 || nets[0].GatewayMAC != "aa:bb:cc:dd:ee:ff" {
 		t.Fatalf("old networks after migration = %+v, %v", nets, err)
 	}
-	// The v2 and v3 tables must now be usable.
+	// The v2, v3 and v4 tables must now be usable.
 	if rows, err := s.Incidents(ctx, 10); err != nil || len(rows) != 0 {
 		t.Fatalf("incidents on migrated db = %+v, %v", rows, err)
 	}
@@ -405,7 +405,7 @@ func TestMigrationV1ToV3(t *testing.T) {
 	}
 }
 
-func TestMigrationV2ToV3(t *testing.T) {
+func TestMigrationV2ToLatest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lastgasp.db")
 	db := openOldSchema(t, path, 2)
 	ms := t0.UnixMilli()
@@ -554,6 +554,112 @@ func TestSamplesAndEventsBetween(t *testing.T) {
 	noneEvents, err := ro.EventsBetween(ctx, t0.Add(time.Hour), t0.Add(2*time.Hour))
 	if err != nil || len(noneEvents) != 0 {
 		t.Fatalf("empty event window = %d, %v", len(noneEvents), err)
+	}
+}
+
+func TestIncidentEvidenceStopsAtEvidenceSeq(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	at := t0.Add(time.Second)
+
+	// All rows share one millisecond, as two probes finishing in the same
+	// millisecond do. The verdict saw only the first three publishes.
+	state := func(seq uint64, layer event.Layer, kind string) event.Event {
+		ev := event.New(at, "eth0", layer, kind, map[string]any{"ok": true})
+		ev.Seq = seq
+		return ev
+	}
+	probe := func(seq uint64, target string, ok bool) event.Event {
+		ev := probeEvent(at, ok)
+		ev.Data["target"] = target
+		ev.Seq = seq
+		return ev
+	}
+	for _, ev := range []event.Event{
+		state(1, event.LayerLink, event.KindLinkState),
+		probe(2, "1.1.1.1:443", false),
+		state(3, event.LayerGateway, event.KindGatewayState),
+		state(4, event.LayerAddress, event.KindAddressState),
+		probe(5, "9.9.9.9:443", true),
+	} {
+		s.Append(ev)
+	}
+	if _, err := s.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	inc := Incident{
+		ID: "inc-seq", Kind: KindOutage, Layer: "internet", Phase: IncidentRecovered,
+		StartedAt: at, DropStartedAt: at, LastFailureAt: at, EndedAt: at,
+		WindowFrom: at.Add(-time.Second), WindowTo: at, EvidenceSeq: 3,
+	}
+	if err := s.UpsertIncident(ctx, inc); err != nil {
+		t.Fatal(err)
+	}
+	back, ok, err := s.IncidentByID(ctx, inc.ID)
+	if err != nil || !ok || back.EvidenceSeq != 3 {
+		t.Fatalf("stored incident = %+v, %v, %v; want EvidenceSeq 3", back, ok, err)
+	}
+	events, err := s.IncidentEvidence(ctx, back)
+	if err != nil {
+		t.Fatalf("IncidentEvidence: %v", err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("evidence rows = %d (%+v), want 3 (publishes 1, 2, 3)", len(events), events)
+	}
+	for _, ev := range events {
+		if ev.Seq != 0 && ev.Seq > 3 {
+			t.Errorf("evidence includes later publish seq %d: %+v", ev.Seq, ev)
+		}
+	}
+	if got, err := s.MaxSeq(ctx); err != nil || got != 5 {
+		t.Fatalf("MaxSeq = %d, %v; want 5", got, err)
+	}
+}
+
+func TestReadOnlyV3IncidentEvidenceUsesTimestampWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lastgasp.db")
+	db := openOldSchema(t, path, 3)
+	ms := t0.UnixMilli()
+	if _, err := db.Exec(`INSERT INTO samples (at, layer, role, proto, target, ok, latency_ms, class, error, iface)
+		VALUES (?, 'internet', 'internet', 'tcp', '1.1.1.1:443', 0, 0, 'timeout', 'i/o timeout', 'eth0')`, ms); err != nil {
+		t.Fatalf("insert v3 sample: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO events (at, layer, kind, iface, data)
+		VALUES (?, 'gateway', 'gateway.state', 'eth0', '{"ip":"192.168.1.1"}')`, ms); err != nil {
+		t.Fatalf("insert v3 event: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO incidents (id, kind, layer, phase, started_at, drop_started_at,
+		last_failure_at, ended_at, drops, window_from, window_to, verdict, updated_at)
+		VALUES ('inc-v3', 'outage', 'internet', 'recovered', ?, ?, ?, ?, 1, ?, ?, '{}', ?)`,
+		ms, ms, ms, ms, ms-1000, ms, ms); err != nil {
+		t.Fatalf("insert v3 incident: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatalf("OpenReadOnly: %v", err)
+	}
+	defer ro.Close()
+	ctx := context.Background()
+	inc, ok, err := ro.IncidentByID(ctx, "inc-v3")
+	if err != nil || !ok {
+		t.Fatalf("IncidentByID on v3 read-only = %+v, %v, %v", inc, ok, err)
+	}
+	if inc.EvidenceSeq != 0 {
+		t.Errorf("v3 incident EvidenceSeq = %d, want 0", inc.EvidenceSeq)
+	}
+	events, err := ro.IncidentEvidence(ctx, inc)
+	if err != nil {
+		t.Fatalf("IncidentEvidence on v3 read-only: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("v3 evidence rows = %d, want 2", len(events))
+	}
+	if got, err := ro.MaxSeq(ctx); err != nil || got != 0 {
+		t.Fatalf("MaxSeq on v3 read-only = %d, %v; want 0", got, err)
 	}
 }
 

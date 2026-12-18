@@ -77,7 +77,7 @@ the path passed to `--db`.
 
 ### The schema changed after an upgrade — will my old database and bundles still open?
 
-Yes. The database migrations are additive and tested from v1 → v3 and v3 → v2
+Yes. The database migrations are additive and tested from v1 → v4 and v2 → v4
 preserving rows; a database written by a *newer* binary is refused rather than
 misread. Bundles carry `format: lastgasp.bundle.v1` and are refused if the
 format is unknown, never guessed. Old bundles keep replaying with new binaries.

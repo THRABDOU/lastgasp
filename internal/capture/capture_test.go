@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"net/netip"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -312,6 +313,41 @@ func TestPcapngIsPlatformIndependent(t *testing.T) {
 		if bytes.Contains(first, []byte(host)) {
 			t.Errorf("pcapng embeds host value %q", host)
 		}
+	}
+}
+
+func TestPcapngRejectsOverflowingTimestampResolution(t *testing.T) {
+	// A section header followed by an interface description whose if_tsresol
+	// option says 10^-64 seconds. gopacket's ng reader overflows its internal
+	// divisor to zero and panics with integer divide by zero; ReadPcapng must
+	// return an error instead of panicking on this hostile bundle input.
+	le := binary.LittleEndian
+	shb := make([]byte, 28)
+	le.PutUint32(shb[0:], 0x0a0d0d0a)
+	le.PutUint32(shb[4:], uint32(len(shb)))
+	le.PutUint32(shb[8:], 0x1a2b3c4d)
+	le.PutUint16(shb[12:], 1)
+	le.PutUint64(shb[16:], ^uint64(0))
+	le.PutUint32(shb[24:], uint32(len(shb)))
+
+	idb := make([]byte, 32)
+	le.PutUint32(idb[0:], 1) // interface description block
+	le.PutUint32(idb[4:], uint32(len(idb)))
+	le.PutUint16(idb[8:], 1)  // Ethernet
+	le.PutUint16(idb[10:], 0) // reserved
+	le.PutUint32(idb[12:], 0) // snaplen unlimited
+	le.PutUint16(idb[16:], 9) // if_tsresol
+	le.PutUint16(idb[18:], 1)
+	idb[20] = 64 // 10^-64 seconds overflows uint64 to zero
+	// idb[21] is the padding byte, idb[22:26] is opt_endofopt.
+	le.PutUint32(idb[28:], uint32(len(idb)))
+
+	_, err := ReadPcapng(bytes.NewReader(append(shb, idb...)))
+	if err == nil {
+		t.Fatal("ReadPcapng accepted an overflowing timestamp resolution")
+	}
+	if !strings.Contains(err.Error(), "pcapng") {
+		t.Fatalf("error = %v, want a pcapng parse error", err)
 	}
 }
 

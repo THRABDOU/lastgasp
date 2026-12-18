@@ -79,12 +79,23 @@ func WritePcapng(w io.Writer, pkts []Packet, opts PcapngOptions) error {
 // ReadPcapng reads a pcapng file back into packets. It exists so the writer
 // can be checked against an independent reader, and so the bundle reader can
 // show the packets of an imported file.
-func ReadPcapng(r io.Reader) ([]Packet, error) {
+//
+// Imported bundles are hostile input and gopacket's ng reader has panicked on
+// malformed interface timestamp-resolution options (an if_tsresol exponent
+// large enough to overflow its internal divisor to zero). A panic is caught
+// and turned into an ordinary parse error so a crafted file can never take
+// down a replay, an import or a fuzz worker.
+func ReadPcapng(r io.Reader) (out []Packet, err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			out = nil
+			err = fmt.Errorf("capture: read pcapng: malformed file: %v", rec)
+		}
+	}()
 	nr, err := pcapgo.NewNgReader(r, pcapgo.DefaultNgReaderOptions)
 	if err != nil {
 		return nil, fmt.Errorf("capture: read pcapng: %w", err)
 	}
-	var out []Packet
 	for {
 		data, ci, err := nr.ReadPacketData()
 		if err == io.EOF {

@@ -59,7 +59,7 @@ func TestLabCaptureFlightRecorder(t *testing.T) {
 
 	gwMAC := ""
 	for _, n := range st.Networks {
-		if n.Iface == "lgc0" && n.GatewayIP == gatewayIP {
+		if n.Iface == "lgc0" && n.GatewayIP == gatewayIP && n.GatewayMAC != "" {
 			gwMAC = n.GatewayMAC
 		}
 	}

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"github.com/lanpus/lastgasp/internal/event"
@@ -44,6 +45,13 @@ func (d *Daemon) countProbe(layer event.Layer, ok bool) {
 	}
 }
 
+// nextCycle returns the id of the next probe round. Every result of one
+// round carries the same id, so the detector can judge a whole round as one
+// observation of the layer instead of counting packets.
+func (d *Daemon) nextCycle() string {
+	return fmt.Sprintf("c%d", d.cycleSeq.Add(1))
+}
+
 // probeGateway sends one ICMP echo to the default gateway, when a pinger is
 // available and a gateway exists. With no pinger or no gateway it does
 // nothing and reports healthy: an untested layer is not a failure.
@@ -59,7 +67,9 @@ func (d *Daemon) probeGateway(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return true
 	}
-	d.emit(res.Event(d.now(), d.activeIfaceName()))
+	ev := res.Event(d.now(), d.activeIfaceName())
+	ev.Cycle = d.nextCycle()
+	d.emit(ev)
 	d.countProbe(res.Layer, res.OK)
 	return res.OK
 }
@@ -114,6 +124,7 @@ func (d *Daemon) runProbes(ctx context.Context, tasks []func(context.Context) pr
 		return true
 	}
 	ifc := d.activeIfaceName()
+	cycle := d.nextCycle()
 	sem := make(chan struct{}, d.opts.MaxParallel)
 	results := make(chan probe.Result, len(tasks))
 
@@ -144,7 +155,9 @@ func (d *Daemon) runProbes(ctx context.Context, tasks []func(context.Context) pr
 			continue // shutting down: an interrupted probe proves nothing
 		}
 		ran++
-		d.emit(res.Event(d.now(), ifc))
+		ev := res.Event(d.now(), ifc)
+		ev.Cycle = cycle
+		d.emit(ev)
 		d.countProbe(res.Layer, res.OK)
 		if !res.OK {
 			healthy = false

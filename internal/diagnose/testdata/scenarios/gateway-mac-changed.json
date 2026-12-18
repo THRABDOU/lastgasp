@@ -1,0 +1,22 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "gateway-mac-changed",
+  "title": "Gateway MAC changed unexpectedly",
+  "description": "The same gateway IP now answers ARP with a different MAC and traffic beyond it fails: an IP conflict, router failover, or ARP spoofing.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.42/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:ff", "neigh": "reachable", "resolved": true}},
+    {"at": "2026-12-16T03:12:20Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "02:11:22:33:44:55", "neigh": "reachable", "resolved": true}},
+    {"at": "2026-12-16T03:12:21Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:21Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "8.8.8.8:443", "ok": false, "class": "timeout"}}
+  ],
+  "expect": {
+    "broken_layer": "gateway",
+    "status": "broken",
+    "confidence": "medium",
+    "verdict_contains": ["gateway MAC for 192.168.1.1 changed from aa:bb:cc:dd:ee:ff to 02:11:22:33:44:55", "ARP spoofing"],
+    "next_step_contains": ["router was replaced or failed over"],
+    "ruled_out": ["link", "address"]
+  }
+}

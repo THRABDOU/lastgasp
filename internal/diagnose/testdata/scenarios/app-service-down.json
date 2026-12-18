@@ -1,0 +1,25 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "app-service-down",
+  "title": "IP and DNS fine, the app URL fails",
+  "description": "Link, gateway, internet and DNS all answer, but the chosen app target does not: that remote service is most likely down or blocking this machine.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.42/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:ff", "neigh": "reachable", "resolved": true}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "gateway", "kind": "probe.ok", "data": {"role": "gateway", "proto": "icmp", "target": "192.168.1.1", "ok": true, "latency_ms": 1.2}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.ok", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": true, "latency_ms": 12.4}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.ok", "data": {"role": "internet", "proto": "tcp", "target": "8.8.8.8:443", "ok": true, "latency_ms": 14.1}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "dns", "kind": "probe.ok", "data": {"role": "dns-configured", "proto": "dns-udp", "target": "192.168.1.1:53", "ok": true, "latency_ms": 9.5}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "dns", "kind": "probe.ok", "data": {"role": "dns-public", "proto": "dns-udp", "target": "1.1.1.1:53", "ok": true, "latency_ms": 12.0}},
+    {"at": "2026-12-16T03:12:10Z", "iface": "eth0", "layer": "app", "kind": "probe.fail", "data": {"role": "app", "proto": "tcp", "target": "198.51.100.5:443", "ok": false, "class": "refused"}}
+  ],
+  "expect": {
+    "broken_layer": "app",
+    "status": "broken",
+    "confidence": "high",
+    "verdict_contains": ["layers below worked", "app service 198.51.100.5:443", "remote service is most likely down"],
+    "next_step_contains": ["service's status page"],
+    "ruled_out": ["link", "address", "gateway", "internet", "dns"]
+  }
+}

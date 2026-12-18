@@ -56,10 +56,15 @@ func (e Event) IsProbe() bool {
 // loose: it is a map so new signals do not require a schema migration, and so a
 // stored timeline can be replayed by an older binary that ignores unknown keys.
 type Event struct {
-	At    time.Time      `json:"at"`
-	Iface string         `json:"iface,omitempty"`
-	Layer Layer          `json:"layer"`
-	Kind  string         `json:"kind"`
+	At    time.Time `json:"at"`
+	Iface string    `json:"iface,omitempty"`
+	Layer Layer     `json:"layer"`
+	Kind  string    `json:"kind"`
+	// Cycle groups the probe results of one scheduled round. One round is one
+	// observation of a layer, so the detector can count "three failed rounds
+	// out of five" instead of "three failed packets". It is correlation only:
+	// it is never evidence, so it is not stored and never reaches a verdict.
+	Cycle string         `json:"cycle,omitempty"`
 	Data  map[string]any `json:"data,omitempty"`
 }
 

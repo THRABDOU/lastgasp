@@ -1,0 +1,23 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "clock-step-unknown",
+  "title": "Clock stepped while an outage was open",
+  "description": "An NTP step makes recovery timing unprovable, so the incident closes as unknown rather than recovered.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.42/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:10Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:15Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:20Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:13:00Z", "iface": "", "layer": "system", "kind": "clock.step", "data": {"direction": "forward", "delta_s": 45.0}}
+  ],
+  "expect": {
+    "broken_layer": "unknown",
+    "status": "unknown",
+    "confidence": "low",
+    "verdict_contains": ["clock stepped", "unknown"],
+    "next_step_contains": ["gap stays marked as unknown"],
+    "ruled_out": [],
+    "coverage_gap": true
+  }
+}

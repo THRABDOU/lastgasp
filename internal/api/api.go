@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/lanpus/lastgasp/internal/daemon"
@@ -24,6 +25,8 @@ type Source interface {
 	RecentEvents(ctx context.Context, limit int) ([]store.TimelineEvent, error)
 	Networks(ctx context.Context, limit int) ([]store.Network, error)
 	CoverageSince(ctx context.Context, since time.Time) ([]store.Coverage, error)
+	Incidents(ctx context.Context, limit int) ([]store.Incident, error)
+	IncidentByID(ctx context.Context, id string) (store.Incident, bool, error)
 }
 
 const (
@@ -96,6 +99,21 @@ func Handler(src Source) http.Handler {
 				"schema": "lastgasp.networks.v1", "count": len(rows), "networks": rows,
 			})
 
+		case "/v1/incidents":
+			limit, err := limitParam(r)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			rows, err := src.Incidents(ctx, limit)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"schema": "lastgasp.incidents.v1", "count": len(rows), "incidents": rows,
+			})
+
 		case "/v1/coverage":
 			since := time.Now().Add(-24 * time.Hour)
 			if v := r.URL.Query().Get("since"); v != "" {
@@ -116,9 +134,37 @@ func Handler(src Source) http.Handler {
 			})
 
 		default:
+			if id, ok := incidentID(r.URL.Path); ok {
+				inc, found, err := src.IncidentByID(ctx, id)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, err.Error())
+					return
+				}
+				if !found {
+					writeError(w, http.StatusNotFound, fmt.Sprintf("no such incident %q", id))
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{
+					"schema": "lastgasp.incident.v1", "incident": inc,
+				})
+				return
+			}
 			writeError(w, http.StatusNotFound, fmt.Sprintf("no such endpoint %q", r.URL.Path))
 		}
 	})
+}
+
+// incidentID extracts the id from /v1/incidents/<id>.
+func incidentID(path string) (string, bool) {
+	const prefix = "/v1/incidents/"
+	if !strings.HasPrefix(path, prefix) {
+		return "", false
+	}
+	id := strings.TrimPrefix(path, prefix)
+	if id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
 }
 
 func limitParam(r *http.Request) (int, error) {

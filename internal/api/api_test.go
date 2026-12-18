@@ -15,14 +15,16 @@ import (
 )
 
 type fakeSource struct {
-	status   daemon.Status
-	samples  []store.Sample
-	events   []store.TimelineEvent
-	networks []store.Network
-	coverage []store.Coverage
+	status    daemon.Status
+	samples   []store.Sample
+	events    []store.TimelineEvent
+	networks  []store.Network
+	coverage  []store.Coverage
+	incidents []store.Incident
 
 	lastLimit  int
 	lastSince  time.Time
+	lastID     string
 	err        error
 	statusCall int
 }
@@ -47,6 +49,22 @@ func (f *fakeSource) CoverageSince(_ context.Context, since time.Time) ([]store.
 	f.lastSince = since
 	return f.coverage, f.err
 }
+func (f *fakeSource) Incidents(_ context.Context, limit int) ([]store.Incident, error) {
+	f.lastLimit = limit
+	return f.incidents, f.err
+}
+func (f *fakeSource) IncidentByID(_ context.Context, id string) (store.Incident, bool, error) {
+	f.lastID = id
+	if f.err != nil {
+		return store.Incident{}, false, f.err
+	}
+	for _, inc := range f.incidents {
+		if inc.ID == id {
+			return inc, true, nil
+		}
+	}
+	return store.Incident{}, false, nil
+}
 
 func newFake() *fakeSource {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
@@ -59,6 +77,11 @@ func newFake() *fakeSource {
 		events:   []store.TimelineEvent{{At: now, Layer: "link", Kind: "link.state", Data: json.RawMessage(`{"up":true}`)}},
 		networks: []store.Network{{Identity: "eth0|aa:bb:cc:dd:ee:ff", Iface: "eth0", GatewayIP: "192.168.1.1"}},
 		coverage: []store.Coverage{{ID: 1, StartedAt: now.Add(-time.Hour), Watching: true, Reason: "daemon start"}},
+		incidents: []store.Incident{{
+			ID: "inc-1766000000000-internet", Kind: store.KindOutage, Layer: "internet", Phase: store.IncidentRecovered,
+			StartedAt: now.Add(-time.Minute), EndedAt: now, Drops: 1, Network: "mac:aa:bb:cc:dd:ee:ff",
+			Verdict: json.RawMessage(`{"broken_layer":"internet","status":"broken"}`),
+		}},
 	}
 }
 
@@ -151,6 +174,49 @@ func TestHistoryEndpointsAndLimits(t *testing.T) {
 	}
 }
 
+func TestIncidentEndpoints(t *testing.T) {
+	src := newFake()
+	h := Handler(src)
+
+	rec := do(t, h, http.MethodGet, "/v1/incidents", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/v1/incidents = %d: %s", rec.Code, rec.Body.String())
+	}
+	m := decode(t, rec)
+	if m["schema"] != "lastgasp.incidents.v1" || m["count"].(float64) != 1 {
+		t.Errorf("incidents body = %v", m)
+	}
+	rows, ok := m["incidents"].([]any)
+	if !ok || len(rows) != 1 {
+		t.Fatalf("incidents = %v, want one row", m["incidents"])
+	}
+	first, _ := rows[0].(map[string]any)
+	if first["id"] != "inc-1766000000000-internet" || first["layer"] != "internet" {
+		t.Errorf("incident row = %v", first)
+	}
+
+	rec = do(t, h, http.MethodGet, "/v1/incidents/inc-1766000000000-internet", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/v1/incidents/<id> = %d: %s", rec.Code, rec.Body.String())
+	}
+	m = decode(t, rec)
+	if m["schema"] != "lastgasp.incident.v1" {
+		t.Errorf("incident body = %v", m)
+	}
+	inc, ok := m["incident"].(map[string]any)
+	if !ok || inc["id"] != "inc-1766000000000-internet" {
+		t.Errorf("incident = %v", m["incident"])
+	}
+	if src.lastID != "inc-1766000000000-internet" {
+		t.Errorf("id passed = %q", src.lastID)
+	}
+
+	rec = do(t, h, http.MethodGet, "/v1/incidents/does-not-exist", "")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown incident = %d, want 404", rec.Code)
+	}
+}
+
 func TestCoverageSinceParam(t *testing.T) {
 	src := newFake()
 	h := Handler(src)
@@ -186,7 +252,7 @@ func TestErrorsAndMethodPolicy(t *testing.T) {
 
 	// Read-only API: nothing but GET/HEAD is accepted anywhere, including on
 	// unknown paths and on status.
-	for _, target := range []string{"/v1/status", "/v1/samples", "/v1/events", "/v1/networks", "/v1/coverage", "/nope"} {
+	for _, target := range []string{"/v1/status", "/v1/samples", "/v1/events", "/v1/networks", "/v1/coverage", "/v1/incidents", "/nope"} {
 		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
 			rec := do(t, h, method, target, `{"x":1}`)
 			if rec.Code != http.StatusMethodNotAllowed {
@@ -211,7 +277,7 @@ func TestErrorsAndMethodPolicy(t *testing.T) {
 		t.Errorf("404 body = %v", m)
 	}
 
-	for _, path := range []string{"/v1/samples", "/v1/events", "/v1/networks", "/v1/coverage"} {
+	for _, path := range []string{"/v1/samples", "/v1/events", "/v1/networks", "/v1/coverage", "/v1/incidents"} {
 		rec := do(t, h, http.MethodGet, path, "")
 		if rec.Code != http.StatusInternalServerError {
 			t.Errorf("%s with store error = %d, want 500", path, rec.Code)

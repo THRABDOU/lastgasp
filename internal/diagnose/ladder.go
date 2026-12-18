@@ -33,7 +33,7 @@ func Ladder(events []event.Event) []Row {
 		gatewayRow(o),
 		internetRow(o),
 		dnsRow(o),
-		{Layer: event.LayerApp.String(), Status: RowSkipped, Summary: "not checked in v0.1 (no app targets configured)"},
+		appRow(o),
 	}
 	return rows
 }
@@ -51,6 +51,8 @@ func linkRow(o obs) Row {
 		row.Status, row.Summary = RowBroken, fmt.Sprintf("%s administratively down", o.iface)
 	case !o.carrier:
 		row.Status, row.Summary = RowBroken, fmt.Sprintf("%s up, no carrier", o.iface)
+	case o.wifiKnown && !o.wifiAssociated:
+		row.Status, row.Summary = RowBroken, fmt.Sprintf("%s Wi-Fi disassociated (no SSID)", o.iface)
 	default:
 		row.Status, row.Summary = RowOK, fmt.Sprintf("%s up, carrier present", o.iface)
 	}
@@ -64,10 +66,16 @@ func addressRow(o obs) Row {
 		return row
 	}
 	switch {
+	case o.dhcpNAK:
+		row.Status, row.Summary = RowBroken, "DHCP NAK (lease refused)"
+	case len(o.usable) > 0 && o.addrChanged:
+		row.Status, row.Summary = RowBroken, "address changed just before failure (lease problem)"
 	case len(o.usable) > 0:
 		row.Status, row.Summary = RowOK, strings.Join(o.usable, ", ")
 	case len(o.linkLocal) > 0:
 		row.Status, row.Summary = RowBroken, fmt.Sprintf("self-assigned %s (DHCP failed)", strings.Join(o.linkLocal, ", "))
+	case o.dhcpLeaseLost():
+		row.Status, row.Summary = RowBroken, fmt.Sprintf("no lease (DHCP %s)", o.dhcpLastState)
 	default:
 		row.Status, row.Summary = RowBroken, "no usable address"
 	}
@@ -78,6 +86,10 @@ func gatewayRow(o obs) Row {
 	row := Row{Layer: event.LayerGateway.String()}
 	if !o.gwKnown || o.gwIP == "" {
 		row.Status, row.Summary = RowUnknown, "no default gateway found"
+		return row
+	}
+	if o.gwMACChanged {
+		row.Status, row.Summary = RowBroken, fmt.Sprintf("%s: MAC changed from %s to %s", o.gwIP, o.gwOldMAC, o.gwNewMAC)
 		return row
 	}
 	if !o.gwResolved {
@@ -119,7 +131,17 @@ func neighLabel(s string) string {
 
 func internetRow(o obs) Row {
 	row := Row{Layer: event.LayerInternet.String()}
-	s := summarize(o.probesFor(event.LayerInternet, ""))
+	ps := o.probesFor(event.LayerInternet, "")
+	s := summarize(ps)
+	if works, broken, okT, badT, badClass, split := splitStack(ps); split {
+		row.Status = RowBroken
+		detail := ""
+		if badClass != "" {
+			detail = " (" + badClass + ")"
+		}
+		row.Summary = fmt.Sprintf("%s works (%s), %s fails (%s%s)", works, okT, broken, badT, detail)
+		return row
+	}
 	switch {
 	case s.total == 0:
 		row.Status, row.Summary = RowUnknown, "not tested"
@@ -131,7 +153,7 @@ func internetRow(o obs) Row {
 		row.Summary = fmt.Sprintf("%d/%d reachable, avg %.1f ms (%s failed)", s.ok, s.total, s.avgMs, strings.Join(s.failedTargets, ", "))
 	default:
 		row.Status = RowOK
-		row.Summary = fmt.Sprintf("%d/%d reachable, avg %.1f ms", s.ok, s.total, s.avgMs)
+		row.Summary = fmt.Sprintf("%d/%d reachable, avg %.1f ms", s.total, s.total, s.avgMs)
 	}
 	return row
 }
@@ -160,6 +182,25 @@ func dnsRow(o obs) Row {
 		row.Status = RowOK
 	default:
 		row.Status = RowUnknown
+	}
+	return row
+}
+
+func appRow(o obs) Row {
+	row := Row{Layer: event.LayerApp.String()}
+	s := summarize(o.probesFor(event.LayerApp, ""))
+	switch {
+	case s.total == 0:
+		row.Status, row.Summary = RowSkipped, "not checked (no app targets configured)"
+	case s.ok == 0:
+		row.Status = RowBroken
+		row.Summary = fmt.Sprintf("0/%d reachable (%s)", s.total, strings.Join(s.classes, ", "))
+	case s.ok < s.total:
+		row.Status = RowDegraded
+		row.Summary = fmt.Sprintf("%d/%d reachable (%s failed)", s.ok, s.total, strings.Join(s.failedTargets, ", "))
+	default:
+		row.Status = RowOK
+		row.Summary = fmt.Sprintf("%d/%d reachable, avg %.1f ms", s.total, s.total, s.avgMs)
 	}
 	return row
 }

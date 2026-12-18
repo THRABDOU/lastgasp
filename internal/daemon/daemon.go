@@ -12,8 +12,10 @@ import (
 	"errors"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/lanpus/lastgasp/internal/detect"
 	"github.com/lanpus/lastgasp/internal/event"
 	"github.com/lanpus/lastgasp/internal/probe"
 	"github.com/lanpus/lastgasp/internal/schedule"
@@ -51,6 +53,10 @@ type Options struct {
 	MaxParallel int
 
 	Now func() time.Time
+
+	// Detect tunes the incident detector. Zero values use the defaults from
+	// the build plan (3-of-5 threshold, 30 s recovery, 2-minute flap merge).
+	Detect detect.Config
 
 	Pinger      probe.Pinger
 	Snapshotter watch.Snapshotter
@@ -143,6 +149,7 @@ type Daemon struct {
 	st          *store.Store
 	sched       *schedule.Scheduler
 	statsReader *stats.Reader
+	detector    *detect.Engine
 
 	mu sync.RWMutex
 	// lifecycle / run
@@ -158,9 +165,10 @@ type Daemon struct {
 	lastNetworkKey  string
 	networkIdentity string
 	// subscription handles, set once at Run
-	storeSub *event.Subscription
-	stateSub *event.Subscription
-	lifeSub  *event.Subscription
+	storeSub  *event.Subscription
+	stateSub  *event.Subscription
+	lifeSub   *event.Subscription
+	detectSub *event.Subscription
 	// health counters
 	probeStats      map[event.Layer]*probeCounter
 	suspends        uint64
@@ -169,6 +177,12 @@ type Daemon struct {
 	watcherRunning  bool
 	watcherRestarts uint64
 	watcherLastErr  string
+	detectErrors    uint64
+	detectLastErr   string
+	// forceSnapshot asks the monitor to re-emit the full state.
+	forceSnapshot atomic.Bool
+	// cycleSeq numbers the probe rounds.
+	cycleSeq atomic.Uint64
 }
 
 // New opens the database and wires the pieces. It does not start watching;
@@ -192,6 +206,11 @@ func New(opts Options) (*Daemon, error) {
 		BudgetPerMinute: opts.BudgetPerMinute,
 		Now:             opts.Now,
 	})
+	detectCfg := opts.Detect
+	if detectCfg.Now == nil {
+		detectCfg.Now = opts.Now
+	}
+	d.detector = detect.New(detectCfg)
 	return d, nil
 }
 
@@ -262,16 +281,22 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 
+	// The time between two runs was not watched. Record that hole and close
+	// whatever the previous run left open as unknown, before anything else
+	// looks at the timeline.
+	d.recordRestartGap(ctx, start)
+
 	// Consumers are attached before any producer starts.
 	storeSub := d.bus.Subscribe("store", 8192)
 	stateSub := d.bus.Subscribe("state", 512)
 	lifeSub := d.bus.Subscribe("lifecycle", 64)
+	detectSub := d.bus.Subscribe("detect", 4096)
 	d.mu.Lock()
-	d.storeSub, d.stateSub, d.lifeSub = storeSub, stateSub, lifeSub
+	d.storeSub, d.stateSub, d.lifeSub, d.detectSub = storeSub, stateSub, lifeSub, detectSub
 	d.mu.Unlock()
 
 	var consumers sync.WaitGroup
-	consumers.Add(3)
+	consumers.Add(4)
 	go func() {
 		defer consumers.Done()
 		for ev := range storeSub.C() {
@@ -285,6 +310,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go func() {
 		defer consumers.Done()
 		d.lifecycleConsumer(lifeSub)
+	}()
+	go func() {
+		defer consumers.Done()
+		d.detectConsumer(detectSub)
 	}()
 
 	// Establish the initial snapshot and active interface before probes run.

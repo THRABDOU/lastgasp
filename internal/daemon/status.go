@@ -85,6 +85,24 @@ func storeStatus(s store.Stats) StoreStatus {
 	}
 }
 
+// IncidentStatus summarizes what the detector has found so far.
+type IncidentStatus struct {
+	Open   int    `json:"open"`
+	Total  int    `json:"total"`
+	Latest string `json:"latest_id,omitempty"`
+	Layer  string `json:"latest_layer,omitempty"`
+	Phase  string `json:"latest_phase,omitempty"`
+	Kind   string `json:"latest_kind,omitempty"`
+}
+
+// DetectorStatus reports the detector's own health. A detector that cannot
+// write its incidents is a silent failure, so its errors are counted and
+// surfaced rather than swallowed.
+type DetectorStatus struct {
+	Errors    uint64 `json:"errors"`
+	LastError string `json:"last_error,omitempty"`
+}
+
 // Status is the complete JSON snapshot of the daemon or, when the daemon is
 // not reachable, of the stored database.
 type Status struct {
@@ -109,11 +127,32 @@ type Status struct {
 	Bus             *BusStatus               `json:"bus,omitempty"`
 	Watcher         *WatcherStatus           `json:"watcher,omitempty"`
 	Lifecycle       *LifecycleCounters       `json:"lifecycle,omitempty"`
+	Incidents       *IncidentStatus          `json:"incidents,omitempty"`
+	Detector        *DetectorStatus          `json:"detector,omitempty"`
 	Process         *stats.Snapshot          `json:"process,omitempty"`
 	Networks        []store.Network          `json:"networks,omitempty"`
 	RecentSamples   []store.Sample           `json:"recent_samples,omitempty"`
 	RecentEvents    []store.TimelineEvent    `json:"recent_events,omitempty"`
 	Notes           []string                 `json:"notes,omitempty"`
+}
+
+// incidentStatus summarizes the stored incidents.
+func incidentStatus(rows []store.Incident) *IncidentStatus {
+	if len(rows) == 0 {
+		return &IncidentStatus{}
+	}
+	s := &IncidentStatus{Total: len(rows)}
+	for _, inc := range rows {
+		if inc.Phase == store.IncidentOpen {
+			s.Open++
+		}
+	}
+	latest := rows[0]
+	s.Latest = latest.ID
+	s.Layer = latest.Layer
+	s.Phase = latest.Phase
+	s.Kind = latest.Kind
+	return s
 }
 
 // Status assembles a live snapshot. It reads the database, so it does real
@@ -145,6 +184,10 @@ func (d *Daemon) Status(ctx context.Context) Status {
 			Resumes:    d.resumes,
 			ClockSteps: d.clockSteps,
 		},
+		Detector: &DetectorStatus{
+			Errors:    d.detectErrors,
+			LastError: d.detectLastErr,
+		},
 	}
 	if gw := d.snap.Gateway(); gw.IsValid() {
 		st.Gateway = gw.String()
@@ -168,7 +211,7 @@ func (d *Daemon) Status(ctx context.Context) Status {
 		}
 		st.Probes[l.String()] = pc
 	}
-	subs := []*event.Subscription{d.storeSub, d.stateSub, d.lifeSub}
+	subs := []*event.Subscription{d.storeSub, d.stateSub, d.lifeSub, d.detectSub}
 	d.mu.RUnlock()
 
 	if !startedAt.IsZero() {
@@ -232,6 +275,9 @@ func (d *Daemon) Status(ctx context.Context) Status {
 	}
 	if nets, err := d.st.Networks(ctx, 10); err == nil {
 		st.Networks = nets
+	}
+	if rows, err := d.st.Incidents(ctx, 100); err == nil {
+		st.Incidents = incidentStatus(rows)
 	}
 	return st
 }
@@ -299,6 +345,9 @@ func OfflineStatus(ctx context.Context, dbPath string) (Status, error) {
 	}
 	if nets, err := st.Networks(ctx, 10); err == nil {
 		out.Networks = nets
+	}
+	if rows, err := st.Incidents(ctx, 100); err == nil {
+		out.Incidents = incidentStatus(rows)
 	}
 	return out, nil
 }

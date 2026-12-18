@@ -56,6 +56,14 @@ func (d *Daemon) monitorOnce(ctx context.Context) {
 	d.snapshotErr = ""
 	d.mu.Unlock()
 
+	// A forced snapshot re-emits the whole state even when nothing changed:
+	// after a suspend or a clock step the recorder must look again instead of
+	// trusting what it remembers.
+	force := d.forceSnapshot.Swap(false)
+	if force {
+		hadPrev = false
+	}
+
 	for _, ev := range diffSnapshots(prev, hadPrev, snap, d.opts.Iface, d.now()) {
 		d.emit(ev)
 	}

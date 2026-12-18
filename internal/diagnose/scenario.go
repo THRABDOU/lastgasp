@@ -41,6 +41,7 @@ type Expect struct {
 	VerdictContains  []string `json:"verdict_contains,omitempty"`
 	NextStepContains []string `json:"next_step_contains,omitempty"`
 	RuledOut         []string `json:"ruled_out,omitempty"`
+	CoverageGap      *bool    `json:"coverage_gap,omitempty"`
 }
 
 // LoadScenario reads and validates one fixture file.
@@ -98,6 +99,9 @@ func (e Expect) Check(v Verdict) []string {
 		if !slices.Equal(v.RuledOut, e.RuledOut) {
 			problems = append(problems, fmt.Sprintf("ruled_out = %v, want %v", v.RuledOut, e.RuledOut))
 		}
+	}
+	if e.CoverageGap != nil && v.CoverageGap != *e.CoverageGap {
+		problems = append(problems, fmt.Sprintf("coverage_gap = %v, want %v", v.CoverageGap, *e.CoverageGap))
 	}
 	return problems
 }

@@ -1,0 +1,19 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "stopped-daemon-unknown",
+  "title": "Recorder stopped while the link was down",
+  "description": "An outage began, then the recorder stopped watching. The window cannot be called recovered or broken with confidence: the verdict is unknown with coverage_gap.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": false, "carrier": false}},
+    {"at": "2026-12-16T03:13:00Z", "iface": "", "layer": "system", "kind": "coverage.gap", "data": {"reason": "daemon restarted", "duration_s": 600}}
+  ],
+  "expect": {
+    "broken_layer": "unknown",
+    "status": "unknown",
+    "confidence": "low",
+    "verdict_contains": ["not watching", "unknown"],
+    "next_step_contains": ["gap stays marked as unknown"],
+    "ruled_out": [],
+    "coverage_gap": true
+  }
+}

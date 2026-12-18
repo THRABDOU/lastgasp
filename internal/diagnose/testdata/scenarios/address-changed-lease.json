@@ -1,0 +1,22 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "address-changed-lease",
+  "title": "Address changed just before the failure",
+  "description": "The machine still has a usable address, but DHCP moved it to a new address right before everything beyond the router stopped answering. Lease problem.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.99/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "dhcp.lease", "data": {"state": "bound", "address": "192.168.1.99/24", "previous": "192.168.1.42/24", "changed": true, "server": "192.168.1.1"}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:ff", "neigh": "reachable", "resolved": true}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": false, "class": "timeout"}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "internet", "kind": "probe.fail", "data": {"role": "internet", "proto": "tcp", "target": "8.8.8.8:443", "ok": false, "class": "timeout"}}
+  ],
+  "expect": {
+    "broken_layer": "address",
+    "status": "broken",
+    "confidence": "medium",
+    "verdict_contains": ["IP address changed from 192.168.1.42/24 to 192.168.1.99/24", "most likely a lease problem"],
+    "next_step_contains": ["lease time"],
+    "ruled_out": ["link"]
+  }
+}

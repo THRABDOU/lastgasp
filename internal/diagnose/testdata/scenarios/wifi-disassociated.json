@@ -1,0 +1,18 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "wifi-disassociated",
+  "title": "Wi-Fi disassociated from the access point",
+  "description": "The radio interface is still up, but the station is no longer associated with any SSID.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "wlan0", "layer": "link", "kind": "wifi.change", "data": {"ssid": "", "bssid": "", "signal_dbm": null}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "wlan0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}}
+  ],
+  "expect": {
+    "broken_layer": "link",
+    "status": "broken",
+    "confidence": "high",
+    "verdict_contains": ["disassociated", "no SSID"],
+    "next_step_contains": ["Reconnect to Wi-Fi"],
+    "ruled_out": []
+  }
+}

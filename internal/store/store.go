@@ -24,7 +24,7 @@ import (
 )
 
 // SchemaVersion is the version this binary migrates a database to.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // ErrNoDatabase means a read-only open found no database file.
 var ErrNoDatabase = errors.New("store: no database at that path")
@@ -216,6 +216,34 @@ var migrations = []migration{{
 			note       TEXT    NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX coverage_started ON coverage(started_at)`,
+	},
+}, {
+	// Phase 3: detected incidents and their stored verdicts. The verdict is
+	// JSON so it keeps the exact contract shape; window_from/window_to bound
+	// the evidence rows the verdict can be recomputed from.
+	version: 2,
+	stmts: []string{
+		`CREATE TABLE incidents (
+			id              TEXT PRIMARY KEY,
+			kind            TEXT    NOT NULL DEFAULT 'outage',
+			layer           TEXT    NOT NULL,
+			phase           TEXT    NOT NULL,
+			started_at      INTEGER NOT NULL,
+			drop_started_at INTEGER NOT NULL,
+			last_failure_at INTEGER NOT NULL,
+			ended_at        INTEGER,
+			closed_at       INTEGER,
+			drops           INTEGER NOT NULL DEFAULT 1,
+			close_reason    TEXT    NOT NULL DEFAULT '',
+			coverage_gap    INTEGER NOT NULL DEFAULT 0,
+			window_from     INTEGER NOT NULL,
+			window_to       INTEGER NOT NULL,
+			network         TEXT    NOT NULL DEFAULT '',
+			verdict         TEXT    NOT NULL DEFAULT '{}',
+			updated_at      INTEGER NOT NULL
+		)`,
+		`CREATE INDEX incidents_started ON incidents(started_at)`,
+		`CREATE INDEX incidents_phase ON incidents(phase)`,
 	},
 }}
 

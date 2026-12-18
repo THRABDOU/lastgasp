@@ -97,13 +97,36 @@ func (v *Verdict) finalize(o obs, events []event.Event) {
 		}
 	}
 	v.Evidence = make([]Evidence, 0, len(events))
-	for _, e := range events {
-		v.Evidence = append(v.Evidence, Evidence{
-			At:     e.At,
-			Layer:  e.Layer.String(),
-			Kind:   e.Kind,
-			Detail: describeEvent(e),
-		})
+	setEvidence(v, events)
+}
+
+// evidenceRef is a stable, timestamp-based reference into the stored
+// timeline: probes live in `samples`, state changes in `events`.
+func evidenceRef(e event.Event) string {
+	if e.IsProbe() {
+		return fmt.Sprintf("samples:%d", e.At.UnixMilli())
+	}
+	return fmt.Sprintf("events:%d:%s", e.At.UnixMilli(), e.Kind)
+}
+
+func evidenceFor(e event.Event) Evidence {
+	return Evidence{
+		At:     e.At,
+		Layer:  e.Layer.String(),
+		Kind:   e.Kind,
+		Ref:    evidenceRef(e),
+		Detail: describeEvent(e),
+	}
+}
+
+// setEvidence fills a verdict's evidence list in a canonical order, so a
+// verdict computed live and the same verdict computed from stored events are
+// byte-identical regardless of the order events arrived in within a cycle.
+func setEvidence(v *Verdict, events []event.Event) {
+	sorted := SortEvents(events)
+	v.Evidence = make([]Evidence, 0, len(sorted))
+	for _, e := range sorted {
+		v.Evidence = append(v.Evidence, evidenceFor(e))
 	}
 }
 
@@ -146,6 +169,50 @@ func describeEvent(e event.Event) string {
 			detail += " (" + errText + ")"
 		}
 		return detail
+	case event.KindWifiChange:
+		ssid := e.Str("ssid")
+		if ssid == "" {
+			return "Wi-Fi disassociated (no SSID)"
+		}
+		detail := "Wi-Fi associated with " + ssid
+		if e.Has("signal_dbm") {
+			detail += fmt.Sprintf(" (signal %.0f dBm)", e.Float("signal_dbm"))
+		}
+		return detail
+	case event.KindDHCPLease:
+		state := e.Str("state")
+		if state == "" {
+			state = "unknown"
+		}
+		detail := "DHCP lease " + state
+		if addr := e.Str("address"); addr != "" {
+			detail += " " + addr
+		}
+		if e.Bool("changed") {
+			detail += fmt.Sprintf(" (changed from %s)", e.Str("previous"))
+		}
+		return detail
+	case event.KindDHCPNAK:
+		return fmt.Sprintf("DHCP NAK from %s for %s", e.Str("server"), e.Str("address"))
+	case event.KindSuspend:
+		return fmt.Sprintf("machine suspended for %.1f s", e.Float("gap_s"))
+	case event.KindResume:
+		return "machine resumed"
+	case event.KindClockStep:
+		return fmt.Sprintf("system clock stepped %s by %.1f s", e.Str("direction"), e.Float("delta_s"))
+	case event.KindCoverageGap:
+		reason := e.Str("reason")
+		if reason == "" {
+			reason = "not watching"
+		}
+		return "recorder not watching: " + reason
+	case event.KindStateChange:
+		if c := e.Str("component"); c != "" {
+			if st := e.Str("state"); st != "" {
+				return c + " " + st
+			}
+		}
+		return e.Kind
 	default:
 		return e.Kind
 	}

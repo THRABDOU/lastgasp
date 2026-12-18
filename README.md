@@ -13,7 +13,7 @@ This file is the working context for the build: what the plan says, what I chang
 reviewing it, the invariants that must not drift, and the five delivery phases.
 The original source plan is copied at [`docs/build-plan.md`](docs/build-plan.md).
 Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-1.md), then
-[`docs/phase-2.md`](docs/phase-2.md)).
+[`docs/phase-2.md`](docs/phase-2.md), then [`docs/phase-3.md`](docs/phase-3.md)).
 
 - **Project name:** LastGasp · CLI binary `lastgasp` · incident bundle `.gasp`
 - **Target:** Linux (x86-64, ARM64, Raspberry Pi), single host, single binary
@@ -27,7 +27,7 @@ Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-
 | --- | --- | --- |
 | 1. Foundations & `lastgasp doctor` | **Verified** — code, tests, CI, cross-builds, and the five-fault Linux netns lab all green | [`docs/phase-1.md`](docs/phase-1.md) |
 | 2. Always-on core | **Implemented, CI-verified** — race tests, real-daemon Linux netns lab, and 60 s live soak green; 7-day Pi/laptop soak on real hardware open | [`docs/phase-2.md`](docs/phase-2.md) |
-| 3. Detection & diagnosis | Not started | — |
+| 3. Detection & diagnosis | **Implemented, CI-verified** — per-layer state machines, baselines, 23 golden fixtures, replay parity, incident lab; one-week zero-false-incident soak on real hardware open | [`docs/phase-3.md`](docs/phase-3.md) |
 | 4. Flight recorder & evidence | Not started | — |
 | 5. Product, UI & trust | Not started | — |
 
@@ -302,6 +302,14 @@ formal 7-day Pi + laptop soak and `install` on a real systemd host remain open h
 **Exit gate:** one live week with zero false incidents; every injected lab fault yields the
 correct layer, confidence and ruled-out list; a stopped daemon window yields `unknown`;
 replay parity holds for all fixtures.
+
+**Status:** implemented and verified in Linux CI — the detector is a pure state machine per
+layer, the daemon subscribes to it before any producer starts, incidents are persisted with
+their verdict, `lastgasp incidents` / `lastgasp show <id>` read them (live API or read-only
+database), 23 golden fixtures pass, and the live verdict equals the verdict recomputed from the
+stored events. The real Linux lab opens a link incident when the cable is pulled and closes it
+as `unknown` after a killed daemon. The formal one-week live soak with zero false incidents on
+a Pi and a laptop remains open hardware items — see [`docs/phase-3.md`](docs/phase-3.md).
 
 **Guardrails:** no capture, no bundles, no web UI. If the verdict cannot be recomputed from
 events, it is not done.

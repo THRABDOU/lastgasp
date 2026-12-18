@@ -1,0 +1,19 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "dhcp-unanswered",
+  "title": "Link up, lease expired, DHCP server not answering",
+  "description": "The link has carrier but the machine holds no address and its lease expired: DHCP requests went unanswered.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": [], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "dhcp.lease", "data": {"state": "expired", "address": "192.168.1.42/24", "server": "192.168.1.1"}}
+  ],
+  "expect": {
+    "broken_layer": "address",
+    "status": "broken",
+    "confidence": "high",
+    "verdict_contains": ["DHCP server not answering", "no lease"],
+    "next_step_contains": ["DHCP service"],
+    "ruled_out": ["link"]
+  }
+}

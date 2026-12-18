@@ -1,0 +1,23 @@
+{
+  "format": "lastgasp.scenario.v1",
+  "id": "app-partial-degraded",
+  "title": "One app target answers, another does not",
+  "description": "The network path works and one app target is up, but a second URL fails: degraded, not an outage, and most likely that remote service.",
+  "events": [
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "link", "kind": "link.state", "data": {"up": true, "carrier": true}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "address", "kind": "address.state", "data": {"usable": ["192.168.1.42/24"], "link_local": []}},
+    {"at": "2026-12-16T03:12:07Z", "iface": "eth0", "layer": "gateway", "kind": "gateway.state", "data": {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:ff", "neigh": "reachable", "resolved": true}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.ok", "data": {"role": "internet", "proto": "tcp", "target": "1.1.1.1:443", "ok": true, "latency_ms": 12.4}},
+    {"at": "2026-12-16T03:12:08Z", "iface": "eth0", "layer": "internet", "kind": "probe.ok", "data": {"role": "internet", "proto": "tcp", "target": "8.8.8.8:443", "ok": true, "latency_ms": 14.1}},
+    {"at": "2026-12-16T03:12:09Z", "iface": "eth0", "layer": "dns", "kind": "probe.ok", "data": {"role": "dns-configured", "proto": "dns-udp", "target": "192.168.1.1:53", "ok": true, "latency_ms": 9.5}},
+    {"at": "2026-12-16T03:12:10Z", "iface": "eth0", "layer": "app", "kind": "probe.ok", "data": {"role": "app", "proto": "tcp", "target": "203.0.113.10:443", "ok": true, "latency_ms": 40.0}},
+    {"at": "2026-12-16T03:12:10Z", "iface": "eth0", "layer": "app", "kind": "probe.fail", "data": {"role": "app", "proto": "tcp", "target": "198.51.100.5:443", "ok": false, "class": "refused"}}
+  ],
+  "expect": {
+    "broken_layer": "none",
+    "status": "degraded",
+    "confidence": "medium",
+    "verdict_contains": ["only 1 of 2 app targets answered", "198.51.100.5:443", "degraded, not an outage"],
+    "ruled_out": ["link", "address", "gateway", "internet", "dns"]
+  }
+}

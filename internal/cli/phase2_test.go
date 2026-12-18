@@ -194,6 +194,12 @@ func (f fakeSource) Networks(context.Context, int) ([]store.Network, error) { re
 func (f fakeSource) CoverageSince(context.Context, time.Time) ([]store.Coverage, error) {
 	return nil, nil
 }
+func (f fakeSource) Incidents(context.Context, int) ([]store.Incident, error) {
+	return nil, nil
+}
+func (f fakeSource) IncidentByID(context.Context, string) (store.Incident, bool, error) {
+	return store.Incident{}, false, nil
+}
 
 func decodeStatus(t *testing.T, out string) daemon.Status {
 	t.Helper()

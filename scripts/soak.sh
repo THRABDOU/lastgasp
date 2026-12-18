@@ -14,6 +14,9 @@
 #   * the store never dropped rows and had no flush errors
 #   * coverage ended closed, with every hour accounted for and no gaps
 #     (pass --allow-gaps when the machine is expected to suspend)
+#   * the incident count is under --max-incidents (optional; a live week with
+#     zero false incidents is the Phase 3 exit gate, so pass --max-incidents 0
+#     on a quiet network)
 #
 # Requires bash, python3 and a built lastgasp (set LASTGASP_BIN or let the
 # script run `go build`). Works on a laptop or a Raspberry Pi.
@@ -53,6 +56,7 @@ IFACE=""
 MAX_RSS_MB="50"
 MAX_IDLE_CPU="1.0"
 MAX_FLUSH_MS="1000"
+MAX_INCIDENTS=""
 ALLOW_GAPS=0
 SERVE_ARGS=()
 
@@ -68,6 +72,7 @@ while [ $# -gt 0 ]; do
 	--max-rss-mb) MAX_RSS_MB="${2:?--max-rss-mb needs a value}"; shift 2 ;;
 	--max-idle-cpu) MAX_IDLE_CPU="${2:?--max-idle-cpu needs a value}"; shift 2 ;;
 	--max-flush-ms) MAX_FLUSH_MS="${2:?--max-flush-ms needs a value}"; shift 2 ;;
+	--max-incidents) MAX_INCIDENTS="${2:?--max-incidents needs a value}"; shift 2 ;;
 	--allow-gaps) ALLOW_GAPS=1; shift ;;
 	-h | --help) usage; exit 0 ;;
 	--) shift; SERVE_ARGS=("$@"); break ;;
@@ -91,6 +96,11 @@ else
 	[ "$WARMUP" -le 300 ] || WARMUP=300
 fi
 case "$WARMUP" in ''|*[!0-9]*) die "invalid --warmup $WARMUP_RAW" ;; esac
+if [ -n "$MAX_INCIDENTS" ]; then
+	case "$MAX_INCIDENTS" in
+	'' | *[!0-9]*) die "invalid --max-incidents $MAX_INCIDENTS" ;;
+	esac
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -n "$OUT" ] || OUT="$ROOT/soak-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -307,14 +317,16 @@ fi
 
 # The report enforces the gates and prints them.
 set +e
-python3 - "$CSV" "$OFFLINE" "$DURATION" "$WARMUP" "$INTERVAL" "$MAX_RSS_MB" "$MAX_IDLE_CPU" "$MAX_FLUSH_MS" "$ALLOW_GAPS" "$TICK_FAILURES" "$DEAD_EARLY" "$STOPPING" "$ELAPSED" <<'PY' | tee "$OUT/report.txt"
+python3 - "$CSV" "$OFFLINE" "$DURATION" "$WARMUP" "$INTERVAL" "$MAX_RSS_MB" "$MAX_IDLE_CPU" "$MAX_FLUSH_MS" "$ALLOW_GAPS" "$TICK_FAILURES" "$DEAD_EARLY" "$STOPPING" "$ELAPSED" "$MAX_INCIDENTS" <<'PY' | tee "$OUT/report.txt"
 import csv, json, sys
 
 (csv_path, offline_path, duration, warmup, interval, max_rss_mb, max_idle_cpu,
- max_flush_ms, allow_gaps, tick_failures, dead_early, stopping, elapsed) = sys.argv[1:]
+ max_flush_ms, allow_gaps, tick_failures, dead_early, stopping, elapsed,
+ max_incidents) = sys.argv[1:]
 duration, warmup, interval = int(duration), int(warmup), int(interval)
 max_rss_mb, max_idle_cpu, max_flush_ms = float(max_rss_mb), float(max_idle_cpu), float(max_flush_ms)
 allow_gaps, tick_failures, dead_early, stopping, elapsed = map(int, (allow_gaps, tick_failures, dead_early, stopping, elapsed))
+max_incidents = int(max_incidents) if max_incidents != "" else None
 
 violations = []
 with open(csv_path) as f:
@@ -364,6 +376,9 @@ with open(offline_path) as f:
 ocov = off.get("coverage") or {}
 osource = off.get("source")
 odown = not off.get("daemon_running", True)
+oincidents = off.get("incidents") or {}
+incident_total = int(oincidents.get("total", 0))
+incident_open = int(oincidents.get("open", 0))
 
 if osource != "db" or not odown:
     violations.append(f"offline status did not read the database cleanly (source={osource!r})")
@@ -400,6 +415,8 @@ if not allow_gaps and accounted < span - 2.0:
     violations.append(f"coverage accounts for {accounted:.1f}s of {span:.1f}s observed between the first and last status samples")
 if probe_ok == 0:
     violations.append("no successful probes were recorded")
+if max_incidents is not None and incident_total > max_incidents:
+    violations.append(f"{incident_total} incident(s) recorded (limit {max_incidents})")
 
 print("soak report")
 print(f"  samples collected     : {len(rows)} over {span:.0f}s (planned {duration}s, warmup {warmup}s)")
@@ -409,6 +426,7 @@ print(f"  idle CPU              : {cpu_pct:.2f}% of one core (limit {max_idle_cp
 print(f"  slowest DB flush      : {max_flush:.0f} ms (limit {max_flush_ms:.0f}), errors {int(flush_errors)}, dropped rows {int(rows_dropped)}")
 print(f"  bus drops             : {int(bus_dropped)}, watcher restarts {int(watcher_restarts)}")
 print(f"  probes (last sample)  : ok {int(probe_ok)}, failed {int(probe_failed)}")
+print(f"  incidents (offline)   : {incident_total} recorded, {incident_open} still open")
 print(f"  coverage (offline)    : watching {float(ocov.get('watching_s', 0)):.0f}s, gaps {gaps} ({gap_s:.0f}s), covered {float(ocov.get('covered_fraction', 0)) * 100:.2f}%")
 print(f"  hours accounted for   : {hours_ok}/{hours_total}")
 print(f"  status samples with open coverage: {open_ticks}/{len(rows)}")

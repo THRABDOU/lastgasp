@@ -308,8 +308,9 @@ layer, the daemon subscribes to it before any producer starts, incidents are per
 their verdict, `lastgasp incidents` / `lastgasp show <id>` read them (live API or read-only
 database), 23 golden fixtures pass, and the live verdict equals the verdict recomputed from the
 stored events. The real Linux lab opens a link incident when the cable is pulled and closes it
-as `unknown` after a killed daemon. The formal one-week live soak with zero false incidents on
-a Pi and a laptop remains open hardware items — see [`docs/phase-3.md`](docs/phase-3.md).
+as `unknown` after a killed daemon; the 60-second live soak recorded **zero** incidents.
+The formal one-week live soak with zero false incidents on a Pi and a laptop remains open
+hardware items — see [`docs/phase-3.md`](docs/phase-3.md).
 
 **Guardrails:** no capture, no bundles, no web UI. If the verdict cannot be recomputed from
 events, it is not done.

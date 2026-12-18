@@ -89,21 +89,37 @@ Every verdict says "most likely" where one viewpoint cannot prove the cause, car
 
 ## Linux CI verification
 
-Run on `ubuntu-latest` (Go 1.27.5): vet, test with the race detector, both Linux builds, the
-Linux network-namespace lab and the 60-second live soak.
+Run [`50190038045`](https://github.com/THRABDOU/lastgasp/actions/runs/50190038045) on
+`ubuntu-latest` (Go 1.27.5): all three jobs green — vet/test/build in 59 s, the netns lab in
+1 m 36 s, the 60-second live soak in 1 m 45 s.
 
 - **vet, test, build**: `go test -race -count=1 ./...` is green, including the detector, the
-  daemon integration tests and the replay-parity test.
+  daemon integration tests and the replay-parity test. Both Linux builds and the Linux
+  test-binary compilation of every package with platform files pass.
 - **linux network-namespace lab**: the five Phase 1 faults, the Phase 2 daemon lab and the new
-  incident lab pass. The incident lab proves, on a real kernel:
+  incident lab pass — `TestLabDaemon` in 5.48 s, `TestLabIncidents` in 31.70 s (the 30 stable
+  seconds dominate), `TestLabIncidentUnknownAfterRestart` in 1.04 s, `TestLabFaults` in 2.93 s.
+  The incident lab proves, on a real kernel:
   1. a healthy run records **zero** incidents;
   2. `ip link set lgc0 down` opens a link incident with `broken_layer: "link"`,
      `status: "broken"`, `confidence: "high"`, evidence and a next step;
   3. bringing the link back closes it as `recovered` after the 30 stable seconds;
   4. a daemon killed with `SIGKILL` leaves the incident `unknown` with a coverage gap, because
      the recorder was not watching.
-- **short soak (60 s live daemon)**: `scripts/soak.sh` passes its gates and now also reports the
-  incident count. `--max-incidents N` turns "no false incidents" into a machine-checked gate.
+- **short soak (60 s live daemon)**: `scripts/soak.sh` passes its gates, and the report now
+  includes the incident count:
+
+  ```
+  soak report
+    samples collected     : 12 over 55s (planned 60s, warmup 15s)
+    peak RSS              : 20.8 MB (limit 50)
+    probes (last sample)  : ok 32, failed 0
+    incidents (offline)   : 0 recorded, 0 still open
+    coverage (offline)    : watching 60s, gaps 0 (0s), covered 100.00%
+  soak report: PASS
+  ```
+
+  `--max-incidents N` turns "no false incidents" into a machine-checked gate.
 
 ### Replay parity, concretely
 

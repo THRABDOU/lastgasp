@@ -31,6 +31,7 @@ under "Still open".
 | Packaging | `.goreleaser.yaml`, `.github/workflows/release.yml` | GoReleaser v2: linux amd64/arm64 tar.gz with README, LICENSE, `docs/`, `examples/`, deb + rpm with `/usr/share/doc/lastgasp/`, `checksums.txt`; tag workflow on `v*` (and `workflow_dispatch`) |
 | CI | `.github/workflows/ci.yml` | `test`: web build with Node 22 + `web/dist` in-sync check, `go mod download all`, gofmt over `./cmd ./internal ./lab ./web ./tools`, vet, `go test -race -count=1 ./...`, Linux amd64/arm64 builds, Linux test-binary compile incl. `academy`, `audit`, `web`; new `package` job (GoReleaser snapshot, `sha256sum -c`, artifact upload); new `fuzz` job (five targets × 8 s) |
 | Fuzz targets | `internal/capture/fuzz_test.go`, `internal/bundle/fuzz_test.go`, `internal/diagnose/fuzz_test.go` | `FuzzParseFrame` (covers DHCP and DNS frames), `FuzzReadPcapng`, `FuzzRedactorFrame` (length preserved, parse result unchanged, input not mutated, deterministic pseudonyms), `FuzzRead` (then report, replay, steps, states, packets), `FuzzEvaluate` (JSON events → verdict; non-nil slices, deterministic) |
+| Pcapng hardening | `internal/capture/pcapng.go`, `internal/capture/capture_test.go` | The fuzz smoke caught gopacket's ng reader panicking on a malformed `if_tsresol` option; `ReadPcapng` turns reader panics into parse errors and `TestPcapngRejectsOverflowingTimestampResolution` pins the 10⁻⁶⁴ exponent case |
 | License audit | `internal/audit/deps_test.go`, `docs/dependencies.md` | Every module in `go list -m -json all` is classified from its own license file against the allowlist (Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, Unlicense, CC0-1.0); a module missing from the cache is fetched with `go mod download all` first, and a module still without source, license file, recognised text or an allowlisted license fails; `docs/dependencies.md` lists all 48 modules and is generated (`UPDATE_DEPS=1 go test ./internal/audit`); a test fails when it drifts |
 | Egress assertion | `internal/audit/egress_test.go` | `go/parser` + `go/ast` rules: the 11 offline packages import no network/exec/plugin/syscall packages and make no dial/request calls; CLI uses no package-level HTTP helpers or `net.Dial*` and every `http.Client` sets a timeout; `open`/`lab` import nothing network or process-spawning; `doctor.go` measures only through `internal/doctor`; `daemon`/`probe`/`priv`/`doctor`/`watch` have no `net/http`, `api` never calls out; no telemetry/update hosts in sources; no external runtime URLs in `web/src` |
 | Sample bundle | `examples/demo.gasp`, `examples/README.md`, `internal/bundle/examples_test.go` | Deterministic upstream-blackhole bundle (fixed timestamps, documentation addresses/names, 13 events, 8 packets, rendered report); the test rebuilds it and fails on any byte difference, checks the verdict is `internet`/`broken`/`high` with link/address/gateway ruled out, and checks a redacted copy leaks none of the demo's addresses, MAC, or DNS name |
@@ -108,6 +109,13 @@ under "Still open".
   construction. `TestIncidentEvidenceStopsAtEvidenceSeq` and
   `TestVerdictEvidenceStopsAtItsPublishSequence` pin the tie behavior; the field stays
   `json:"-"` so the API and bundle schemas do not change.
+- **Hostile pcapng files cannot crash a replay or import.** The fuzz smoke job found a
+  crafted pcapng whose interface timestamp-resolution option (`if_tsresol`) has an exponent
+  large enough (64, meaning 10⁻⁶⁴ s) to overflow gopacket's internal divisor to zero and
+  panic with a division by zero. `capture.ReadPcapng` recovers reader panics and returns an
+  ordinary parse error instead, so a malformed bundle is rejected rather than taking down a
+  replay, an import or a fuzz worker; `TestPcapngRejectsOverflowingTimestampResolution`
+  builds that minimal section/interface header and asserts the error.
 - **The license allowlist is an allowlist, over the whole build list.** Unknown license
   text and a missing license file both fail, so a new dependency cannot arrive silently.
   `MPL-2.0` (`hashicorp/golang-lru/v2`, indirect) is file-level copyleft and is compatible
@@ -150,46 +158,53 @@ under "Still open".
 ## Linux CI verification
 
 Run
-[`50337127770`](https://github.com/THRABDOU/lastgasp/actions/runs/50337127770) on
-`ubuntu-latest` at `f01d37d` (Go 1.27.5, Node 22): all five jobs green — `vet, test, build`
-in 1 m 25 s, the netns lab in 2 m 0 s, the package snapshot in 36 s, the 60-second live soak
-in 1 m 50 s, and the fuzz smoke in 2 m 29 s.
+[`50340598428`](https://github.com/THRABDOU/lastgasp/actions/runs/50340598428) on
+`ubuntu-latest` at `33c9d2b` (Go 1.27.5, Node 22): all five jobs green — `vet, test, build`
+in 1 m 8 s, the netns lab in 2 m 14 s, the package snapshot in 35 s, the 60-second live soak
+in 1 m 56 s, and the fuzz smoke in 2 m 19 s.
 
 - **vet, test, build**: web build and `web/dist` sync check, `go mod download all`, gofmt,
-  vet and `go test -race -count=1 ./...` all pass. The race run covers every package
-  including the new replay-parity tests (`TestReplayParity`,
-  `TestReplayIncidentMatchesTheStoredVerdict`, `TestIncidentEvidenceStopsAtEvidenceSeq` and
-  `TestVerdictEvidenceStopsAtItsPublishSequence`); `internal/daemon` took 8.952 s under
-  `-race`, `internal/store` 2.323 s, `internal/cli` 2.350 s, and the license audit
-  regenerated and matched all 48 modules. Both Linux builds (amd64/arm64) succeed and the
-  Linux test binaries compile, including `academy`, `audit` and `web`.
-- **linux network-namespace lab**: `TestLabCaptureFlightRecorder` passes in 32.01 s on a
-  real kernel: the ring recorded `seen=30 kept=24 filtered=6 bytes=1620 packets=24
-  segments=1` on `lgc0`; pulling the link opened incident `inc-1797611077331-link`,
-  restoring it recovered the incident, and the frozen capture was **1530 packets in 155588
-  bytes, 24 of them before the incident started**; the test checked the evidence hash and
+  vet and `go test -race -count=1 ./...` all pass across the 19 test packages (plus the
+  three test-less packages). The race run covers the replay-parity tests
+  (`TestReplayParity`, `TestReplayIncidentMatchesTheStoredVerdict`,
+  `TestIncidentEvidenceStopsAtEvidenceSeq` and `TestVerdictEvidenceStopsAtItsPublishSequence`)
+  and the new pcapng hardening test; `internal/daemon` took 8.290 s under `-race`,
+  `internal/cli` 1.824 s, `internal/store` 1.633 s, `internal/bundle` 1.289 s,
+  `internal/api` 1.270 s, `internal/audit` 1.176 s, `internal/capture` 1.026 s and `web`
+  1.007 s. The license audit regenerated and matched all 48 modules. Both Linux builds
+  (amd64/arm64) succeed and the Linux test binaries compile, including `academy`, `audit`
+  and `web`.
+- **linux network-namespace lab**: `TestLabCaptureFlightRecorder` passes in 31.52 s on a
+  real kernel: the ring recorded `seen=16 kept=12 filtered=4 bytes=744 packets=12
+  segments=1` on `lgc0`; pulling the link opened incident `inc-1797612172069-link`,
+  restoring it recovered the incident, and the frozen capture was **1492 packets in 151472
+  bytes, 12 of them before the incident started**; the test checked the evidence hash and
   size, parsed, exported, replayed (`open`, `--json`, `--html`) and redacted it with no
-  leak. `TestLabDaemon` (5.41 s) passes, `TestLabIncidents` (32.03 s) passes the live open →
-  recovered cycle, `TestLabIncidentUnknownAfterRestart` (1.09 s) checks the daemon restart
-  gap, and all six `TestLabFaults` subtests (3.04 s total, verdicts in 9 ms–1.01 s) pass.
+  leak. `TestLabDaemon` (5.46 s) passes, `TestLabIncidents` (31.85 s) passes the live open →
+  recovered cycle, `TestLabIncidentUnknownAfterRestart` (1.04 s) checks the daemon restart
+  gap (`CloseReason:daemon restart`, `CoverageGap:true`) and all six `TestLabFaults`
+  subtests (3.47 s total: healthy 0.24 s, cable down 0.24 s, DHCP failed 0.25 s, gateway
+  unreachable 1.25 s, upstream blackhole 1.26 s, dead configured resolver 0.23 s) pass.
 - **short soak (60 s live daemon)**: `scripts/soak.sh --duration 60s --interval 5s
-  --warmup 15s` reports PASS: 12 status samples over 55 s after warmup, peak RSS 32.2 MB
-  (limit 50 MB), peak 39 goroutines, idle CPU 0.18% of one core (limit 1.00%), slowest DB
-  flush 1 ms (limit 1000 ms) with 0 errors and 0 dropped rows, 0 bus drops, 0 watcher
-  restarts, last sample 32 probes ok / 0 failed, 0 incidents recorded and 0 open, coverage
-  watching 60 s with 0 gaps and 100.00% covered, 1/1 hours accounted for, and 12/12 status
-  samples with open coverage.
+  --warmup 15s` reports PASS: peak RSS 32.2 MB (limit 50 MB), peak 38 goroutines, idle CPU
+  0.17% of one core (limit 1.00%), slowest DB flush 1 ms (limit 1000 ms) with 0 errors and
+  0 dropped rows, 0 bus drops, 0 watcher restarts, last sample 30 probes ok / 0 failed,
+  0 incidents recorded and 0 still open, coverage watching 60 s with 0 gaps and 100.00%
+  covered, 1/1 hours accounted for, and 12/12 status samples with open coverage.
 - **package (goreleaser snapshot)**: GoReleaser v2.20.6 builds the `0.0.1-next` snapshot
   (2 tar.gz, 2 deb, 2 rpm, `checksums.txt`); `sha256sum -c checksums.txt` verifies all six
-  packages (`OK`). The amd64 tarball listing (8.5M) contains `lastgasp`, `LICENSE`,
-  `README.md`, every `docs/*.md` including `docs/phase-5.md`, `docs/demo.gif`,
-  `examples/README.md` and `examples/demo.gasp`; `dpkg-deb -c` on the amd64 `.deb` confirms
-  `/usr/bin/lastgasp` plus the same files under `/usr/share/doc/lastgasp/`. The
-  `lastgasp-snapshot` artifact bundle (7 files, 51,487,460 bytes) uploads successfully.
+  packages (`OK`): amd64 tar.gz 8.5M, deb 8.5M, rpm 8.7M; arm64 tar.gz 7.9M, deb 7.9M,
+  rpm 8.0M. The amd64 tarball contains `lastgasp`, `LICENSE`, `README.md`, every
+  `docs/*.md` including `docs/phase-5.md`, `docs/demo.gif`, `examples/README.md` and
+  `examples/demo.gasp`; `dpkg-deb -c` on the amd64 `.deb` confirms `/usr/bin/lastgasp`
+  plus the same files under `/usr/share/doc/lastgasp/`. The `lastgasp-snapshot` artifact
+  bundle (7 files, 51,497,577 bytes) uploads successfully.
 - **fuzz smoke**: all five targets run for 8 s and pass with no crashes: `FuzzReadPcapng`
-  119,992 execs (package 8.475 s), `FuzzParseFrame` 199,022 execs (8.101 s),
-  `FuzzRedactorFrame` 122,777 execs (8.147 s), `FuzzRead` 11,628 execs (9.073 s), and
-  `FuzzEvaluate` 176,301 execs (8.345 s).
+  125,660 execs (package 9.893 s), `FuzzParseFrame` 201,058 execs (8.078 s),
+  `FuzzRedactorFrame` 129,620 execs (8.105 s), `FuzzRead` 22,315 execs (9.036 s), and
+  `FuzzEvaluate` 160,295 execs (8.455 s). The pcapng crash that the fuzz smoke caught on an
+  earlier Phase 5 run is fixed in `33c9d2b` and pinned by
+  `TestPcapngRejectsOverflowingTimestampResolution`.
 
 ## Still open (real humans / hardware / release)
 

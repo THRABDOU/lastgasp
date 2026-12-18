@@ -35,19 +35,16 @@ archives:
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
     files:
-      # Bare file names land at the archive root under their own name.
-      # (`dst: .` is taken as the destination file name "." and collapses the
-      # second root file into the first.)
+      # Keep each path as it is in the repo. GoReleaser treats `dst` as a
+      # directory joined to the path relative to `src`; for a literal single
+      # file the relative path is "." so `src: examples/demo.gasp, dst: examples`
+      # became the archive entry `examples` and collided with the other file.
       - src: README.md
       - src: LICENSE
       - src: docs/*.md
-        dst: docs
       - src: docs/demo.gif
-        dst: docs
       - src: examples/README.md
-        dst: examples
       - src: examples/demo.gasp
-        dst: examples
 
 checksum:
   name_template: checksums.txt

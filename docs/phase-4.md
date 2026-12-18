@@ -133,7 +133,25 @@ wireshark capture.pcapng
 
 ## Linux CI verification
 
-<!-- CI_RESULTS -->
+Run [`50273670599`](https://github.com/THRABDOU/lastgasp/actions/runs/50273670599) on
+`ubuntu-latest` (Go 1.27.5): all three jobs green - vet/test/build in 58 s, the netns lab in
+2 m 10 s, the 60-second live soak in 1 m 50 s.
+
+- **vet, test, build**: `go test -race -count=1 ./...` is green, including the new
+  `internal/capture`, `internal/bundle`, `internal/daemon` capture tests and `internal/cli`
+  Phase 4 tests (the redaction leak test included). Both Linux builds (amd64/arm64) and the
+  Linux test-binary compilation of `bundle`, `capture` and `priv` pass.
+- **linux network-namespace lab**: all Phase 1-3 labs still pass and the new
+  `TestLabCaptureFlightRecorder` passes in 31.43 s on a real kernel. In that run the capture
+  ring held `seen=30 kept=24 filtered=6` frames on `lgc0`; pulling the link opened a link
+  incident, restoring it recovered the incident, and the frozen capture was
+  **1546 packets in 157480 bytes, 24 of them before the incident started**. The test verified
+  the evidence row's SHA-256 and size against the file, parsed it back with `capture.ReadPcapng`,
+  exported it, replayed it with `open`, `open --json` and `open --html`, then exported with
+  `--redact` and confirmed that none of the gateway MAC, the client/gateway/resolver addresses
+  or `lab.test` appear in any bundle entry, while the redacted pcapng still parses and still
+  replays.
+- **short soak (60 s live daemon)**: unchanged and green.
 
 ## Open items (need real hardware, not just CI)
 

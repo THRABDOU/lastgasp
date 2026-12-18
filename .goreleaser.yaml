@@ -35,18 +35,19 @@ archives:
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
     files:
+      # Bare file names land at the archive root under their own name.
+      # (`dst: .` is taken as the destination file name "." and collapses the
+      # second root file into the first.)
       - src: README.md
-        dst: .
       - src: LICENSE
-        dst: .
       - src: docs/*.md
-        dst: docs/
+        dst: docs
       - src: docs/demo.gif
-        dst: docs/demo.gif
+        dst: docs
       - src: examples/README.md
-        dst: examples/README.md
+        dst: examples
       - src: examples/demo.gasp
-        dst: examples/demo.gasp
+        dst: examples
 
 checksum:
   name_template: checksums.txt

@@ -161,12 +161,23 @@ jobs:
             echo "$pat: $count"
             test "$count" -ge 1
           done
-          # The tarball must carry the binary, the README and the docs.
+          # The tarball must carry the binary, the README, the LICENSE, every
+          # doc and the sample bundle, all at the paths the README promises.
           tar -tzf lastgasp_*_linux_amd64.tar.gz | sort | tee /tmp/tarball.txt
-          grep -qE '(^|/)lastgasp$' /tmp/tarball.txt
-          grep -q 'README.md$' /tmp/tarball.txt
-          grep -q 'LICENSE$' /tmp/tarball.txt
-          grep -q 'docs/demo.gif$' /tmp/tarball.txt
+          for want in '^lastgasp$' '^README\.md$' '^LICENSE$' '^docs/demo\.gif$' '^docs/phase-5\.md$' '^examples/README\.md$' '^examples/demo\.gasp$'; do
+            if ! grep -qE "$want" /tmp/tarball.txt; then
+              echo "tarball is missing $want"
+              exit 1
+            fi
+          done
+          # The deb must carry the same docs under /usr/share/doc/lastgasp.
+          dpkg-deb -c lastgasp_*_linux_amd64.deb | awk '{print $NF}' | tee /tmp/deb.txt
+          for want in '/usr/bin/lastgasp$' '/usr/share/doc/lastgasp/README.md$' '/usr/share/doc/lastgasp/LICENSE$' '/usr/share/doc/lastgasp/docs/demo.gif$' '/usr/share/doc/lastgasp/docs/phase-5.md$' '/usr/share/doc/lastgasp/examples/demo.gasp$'; do
+            if ! grep -qE "$want" /tmp/deb.txt; then
+              echo "deb is missing $want"
+              exit 1
+            fi
+          done
 
       - name: upload release artifacts
         uses: actions/upload-artifact@v4

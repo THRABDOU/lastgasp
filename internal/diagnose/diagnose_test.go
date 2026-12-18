@@ -198,6 +198,30 @@ func TestLadderSkipsAppInP1(t *testing.T) {
 	}
 }
 
+// TestRestartGapBeforeIncidentDoesNotTaintIt pins the boundary between the
+// daemon's own restart marker and an incident that opens after it. The daemon
+// writes a "daemon restarted" coverage gap at the moment it starts watching;
+// a replay reads it back from the events table, but it ended before the
+// incident started, so the incident stays broken. A gap inside the incident
+// window still makes it unknown (that is how a stale incident is closed).
+func TestRestartGapBeforeIncidentDoesNotTaintIt(t *testing.T) {
+	base := time.Date(2026, 12, 16, 3, 12, 0, 0, time.UTC)
+	events := []event.Event{
+		event.New(base, "", event.LayerSystem, event.KindCoverageGap, map[string]any{"reason": "daemon restarted"}),
+		event.New(base.Add(50*time.Millisecond), "eth0", event.LayerLink, event.KindLinkState, map[string]any{"up": false, "carrier": false}),
+	}
+	started := base.Add(50 * time.Millisecond)
+	v := EvaluateIncident(events, started, base.Add(10*time.Second))
+	if v.Status != StatusBroken || v.BrokenLayer != "link" || v.CoverageGap {
+		t.Errorf("gap before the incident tainted it: status=%q layer=%q coverage_gap=%v (%s)", v.Status, v.BrokenLayer, v.CoverageGap, v.Verdict)
+	}
+	// The same gap inside the incident window still yields unknown.
+	v = EvaluateIncident(events, base.Add(-time.Second), base.Add(10*time.Second))
+	if v.Status != StatusUnknown || !v.CoverageGap {
+		t.Errorf("gap inside the incident: status=%q coverage_gap=%v, want unknown/true", v.Status, v.CoverageGap)
+	}
+}
+
 func TestLoadScenarioRejectsBadFormat(t *testing.T) {
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "bad.json")

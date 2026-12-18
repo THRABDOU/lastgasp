@@ -62,6 +62,75 @@ func (s *Store) RecentSamples(ctx context.Context, limit int) ([]Sample, error) 
 	return out, rows.Err()
 }
 
+// SamplesBetween returns samples whose timestamp is in [since, until],
+// ascending by time. A zero until is clamped to now. It works on a read-only
+// store because it never writes.
+func (s *Store) SamplesBetween(ctx context.Context, since, until time.Time) ([]Sample, error) {
+	if until.IsZero() {
+		until = time.Now()
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT at, layer, role, proto, target, ok,
+		latency_ms, class, error, iface FROM samples
+		WHERE at >= ? AND at <= ? ORDER BY at, id LIMIT ?`,
+		since.UnixMilli(), until.UnixMilli(), maxBetweenRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Sample
+	for rows.Next() {
+		var (
+			r  Sample
+			at int64
+			ok int
+		)
+		if err := rows.Scan(&at, &r.Layer, &r.Role, &r.Proto, &r.Target, &ok,
+			&r.LatencyMs, &r.Class, &r.Error, &r.Iface); err != nil {
+			return nil, err
+		}
+		r.At = time.UnixMilli(at).UTC()
+		r.OK = ok != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// maxBetweenRows caps a range query so a huge database cannot turn one API
+// call into an unbounded scan.
+const maxBetweenRows = 200000
+
+// EventsBetween returns timeline events whose timestamp is in [since, until],
+// ascending by time. A zero until is clamped to now.
+func (s *Store) EventsBetween(ctx context.Context, since, until time.Time) ([]TimelineEvent, error) {
+	if until.IsZero() {
+		until = time.Now()
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT at, layer, kind, iface, data FROM events
+		WHERE at >= ? AND at <= ? ORDER BY at, id LIMIT ?`,
+		since.UnixMilli(), until.UnixMilli(), maxBetweenRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TimelineEvent
+	for rows.Next() {
+		var (
+			r  TimelineEvent
+			at int64
+			d  string
+		)
+		if err := rows.Scan(&at, &r.Layer, &r.Kind, &r.Iface, &d); err != nil {
+			return nil, err
+		}
+		r.At = time.UnixMilli(at).UTC()
+		if d != "" {
+			r.Data = json.RawMessage(d)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // CountSamples counts samples at or after since.
 func (s *Store) CountSamples(ctx context.Context, since time.Time) (int64, error) {
 	var n int64

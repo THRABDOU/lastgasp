@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -321,6 +324,236 @@ func TestObserveNetwork(t *testing.T) {
 	}
 	if nets[0].SSID != "Home" || !nets[0].LastSeen.Equal(t0.Add(time.Minute)) {
 		t.Errorf("newest network = %+v", nets[0])
+	}
+}
+
+// openOldSchema creates a database at path with only the first n migrations
+// applied and user_version set to the highest of them, like an older binary
+// would have left it.
+func openOldSchema(t *testing.T, path string, n int) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", dsn(path, false))
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	for i := 0; i < n; i++ {
+		for _, stmt := range migrations[i].stmts {
+			if _, err := db.Exec(stmt); err != nil {
+				t.Fatalf("migration %d: %v", migrations[i].version, err)
+			}
+		}
+	}
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, migrations[n-1].version)); err != nil {
+		t.Fatalf("set user_version: %v", err)
+	}
+	return db
+}
+
+func TestMigrationV1ToV3(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lastgasp.db")
+	db := openOldSchema(t, path, 1)
+	ms := t0.UnixMilli()
+	if _, err := db.Exec(`INSERT INTO samples (at, layer, role, proto, target, ok, latency_ms, class, error, iface)
+		VALUES (?, 'internet', 'internet', 'tcp', '1.1.1.1:443', 1, 12.5, '', '', 'eth0')`, ms); err != nil {
+		t.Fatalf("insert old sample: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO events (at, layer, kind, iface, data)
+		VALUES (?, 'link', 'link.down', 'eth0', '{"carrier":false}')`, ms); err != nil {
+		t.Fatalf("insert old event: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO networks (identity, iface, gateway_ip, gateway_mac, ssid, first_seen, last_seen)
+		VALUES ('eth0|aa:bb:cc:dd:ee:ff', 'eth0', '192.168.1.1', 'aa:bb:cc:dd:ee:ff', '', ?, ?)`, ms, ms); err != nil {
+		t.Fatalf("insert old network: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open v1 database: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if v, err := s.SchemaVersionOf(ctx); err != nil || v != SchemaVersion {
+		t.Fatalf("schema version after migration = %d, %v; want %d", v, err, SchemaVersion)
+	}
+	samples, err := s.RecentSamples(ctx, 10)
+	if err != nil || len(samples) != 1 || samples[0].Layer != "internet" || samples[0].LatencyMs != 12.5 {
+		t.Fatalf("old samples after migration = %+v, %v", samples, err)
+	}
+	events, err := s.RecentEvents(ctx, 10)
+	if err != nil || len(events) != 1 || events[0].Kind != "link.down" {
+		t.Fatalf("old events after migration = %+v, %v", events, err)
+	}
+	nets, err := s.Networks(ctx, 10)
+	if err != nil || len(nets) != 1 || nets[0].GatewayMAC != "aa:bb:cc:dd:ee:ff" {
+		t.Fatalf("old networks after migration = %+v, %v", nets, err)
+	}
+	// The v2 and v3 tables must now be usable.
+	if rows, err := s.Incidents(ctx, 10); err != nil || len(rows) != 0 {
+		t.Fatalf("incidents on migrated db = %+v, %v", rows, err)
+	}
+	if rows, err := s.EvidenceForIncident(ctx, "x"); err != nil || len(rows) != 0 {
+		t.Fatalf("evidence on migrated db = %+v, %v", rows, err)
+	}
+	if err := s.UpsertIncident(ctx, Incident{
+		ID: "inc-v1-migrated", Layer: "link", Phase: IncidentRecovered, StartedAt: t0, DropStartedAt: t0,
+		LastFailureAt: t0, EndedAt: t0.Add(time.Second), WindowFrom: t0, WindowTo: t0.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("upsert after migration: %v", err)
+	}
+}
+
+func TestMigrationV2ToV3(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lastgasp.db")
+	db := openOldSchema(t, path, 2)
+	ms := t0.UnixMilli()
+	if _, err := db.Exec(`INSERT INTO samples (at, layer, role, proto, target, ok, latency_ms, class, error, iface)
+		VALUES (?, 'dns', 'dns-configured', 'dns-udp', '192.168.1.1:53', 0, 0, 'timeout', 'i/o timeout', 'eth0')`, ms); err != nil {
+		t.Fatalf("insert old sample: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO incidents (id, kind, layer, phase, started_at, drop_started_at, last_failure_at,
+		drops, window_from, window_to, verdict, updated_at)
+		VALUES ('inc-v2-kept', 'outage', 'dns', 'recovered', ?, ?, ?, 2, ?, ?, '{"broken_layer":"dns"}', ?)`,
+		ms, ms, ms, ms-1000, ms+1000, ms); err != nil {
+		t.Fatalf("insert old incident: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open v2 database: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if v, err := s.SchemaVersionOf(ctx); err != nil || v != SchemaVersion {
+		t.Fatalf("schema version after migration = %d, %v; want %d", v, err, SchemaVersion)
+	}
+	inc, ok, err := s.IncidentByID(ctx, "inc-v2-kept")
+	if err != nil || !ok {
+		t.Fatalf("old incident after migration = %+v, %v, %v", inc, ok, err)
+	}
+	if inc.Drops != 2 || inc.Layer != "dns" || string(inc.Verdict) != `{"broken_layer":"dns"}` {
+		t.Errorf("old incident changed by migration: %+v", inc)
+	}
+	samples, err := s.RecentSamples(ctx, 10)
+	if err != nil || len(samples) != 1 || samples[0].OK {
+		t.Fatalf("old samples after migration = %+v, %v", samples, err)
+	}
+	// v3 evidence table is usable after the migration.
+	if err := s.UpsertEvidence(ctx, Evidence{
+		IncidentID: "inc-v2-kept", Kind: EvidenceCapture, Path: "/tmp/capture.pcapng",
+		From: t0, To: t0.Add(time.Second), CreatedAt: t0,
+	}); err != nil {
+		t.Fatalf("evidence upsert after migration: %v", err)
+	}
+	if rows, err := s.EvidenceForIncident(ctx, "inc-v2-kept"); err != nil || len(rows) != 1 {
+		t.Fatalf("evidence after migration = %+v, %v", rows, err)
+	}
+}
+
+func TestNewerSchemaRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lastgasp.db")
+	db, err := sql.Open("sqlite", dsn(path, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 99`); err != nil {
+		t.Fatalf("set user_version: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Open(path); err == nil {
+		s.Close()
+		t.Fatal("Open accepted a database from a newer schema")
+	} else if !strings.Contains(err.Error(), "newer") {
+		t.Fatalf("error = %v, want a newer-schema refusal", err)
+	}
+}
+
+func TestSamplesAndEventsBetween(t *testing.T) {
+	// Use a base in the recent past so the zero-until ("until now") clamp is
+	// deterministic regardless of the wall clock.
+	t0 := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	path := filepath.Join(t.TempDir(), "lastgasp.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	// Rows before, on, inside and after the bounds, appended out of order.
+	for _, off := range []time.Duration{-2 * time.Second, 10 * time.Second, 0, 5 * time.Second, 3 * time.Second} {
+		s.Append(probeEvent(t0.Add(off), true))
+	}
+	for _, off := range []time.Duration{-time.Second, 4 * time.Second, 0, 20 * time.Second} {
+		s.Append(event.New(t0.Add(off), "eth0", event.LayerLink, event.KindLinkUp, map[string]any{"carrier": true}))
+	}
+	if _, err := s.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+
+	samples, err := ro.SamplesBetween(ctx, t0, t0.Add(6*time.Second))
+	if err != nil {
+		t.Fatalf("SamplesBetween: %v", err)
+	}
+	if len(samples) != 3 {
+		t.Fatalf("samples in range = %d, want 3 (inclusive bounds: 0s, 3s, 5s)", len(samples))
+	}
+	for i := 1; i < len(samples); i++ {
+		if samples[i].At.Before(samples[i-1].At) {
+			t.Fatalf("samples not ascending: %v then %v", samples[i-1].At, samples[i].At)
+		}
+	}
+	if !samples[0].At.Equal(t0) || !samples[len(samples)-1].At.Equal(t0.Add(5*time.Second)) {
+		t.Errorf("sample bounds = %v .. %v", samples[0].At, samples[len(samples)-1].At)
+	}
+
+	events, err := ro.EventsBetween(ctx, t0, t0.Add(4*time.Second))
+	if err != nil {
+		t.Fatalf("EventsBetween: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("events in range = %d, want 2 (at 0 and 4s)", len(events))
+	}
+	if !events[0].At.Equal(t0) || !events[1].At.Equal(t0.Add(4*time.Second)) {
+		t.Errorf("event times = %v, %v", events[0].At, events[1].At)
+	}
+	if len(events[0].Data) == 0 {
+		t.Error("event data was not returned")
+	}
+
+	// A zero until is clamped to now: the rows are two hours in the past, so an
+	// open-ended query starting 3s before the first row must see every row.
+	all, err := ro.SamplesBetween(ctx, t0.Add(-3*time.Second), time.Time{})
+	if err != nil || len(all) != 5 {
+		t.Fatalf("zero until samples = %d, %v; want 5", len(all), err)
+	}
+	allEvents, err := ro.EventsBetween(ctx, t0.Add(-3*time.Second), time.Time{})
+	if err != nil || len(allEvents) != 4 {
+		t.Fatalf("zero until events = %d, %v; want 4", len(allEvents), err)
+	}
+
+	// An empty window returns nothing rather than erroring.
+	none, err := ro.SamplesBetween(ctx, t0.Add(time.Hour), t0.Add(2*time.Hour))
+	if err != nil || len(none) != 0 {
+		t.Fatalf("empty window = %d, %v", len(none), err)
+	}
+	noneEvents, err := ro.EventsBetween(ctx, t0.Add(time.Hour), t0.Add(2*time.Hour))
+	if err != nil || len(noneEvents) != 0 {
+		t.Fatalf("empty event window = %d, %v", len(noneEvents), err)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/lanpus/lastgasp/internal/api"
 	"github.com/lanpus/lastgasp/internal/daemon"
 	"github.com/lanpus/lastgasp/internal/diagnose"
+	"github.com/lanpus/lastgasp/internal/event"
 	"github.com/lanpus/lastgasp/internal/store"
 )
 
@@ -304,4 +305,20 @@ func (s incidentAPISource) IncidentByID(_ context.Context, id string) (store.Inc
 		}
 	}
 	return store.Incident{}, false, nil
+}
+
+func (s incidentAPISource) SamplesBetween(context.Context, time.Time, time.Time) ([]store.Sample, error) {
+	return nil, nil
+}
+
+func (s incidentAPISource) EventsBetween(context.Context, time.Time, time.Time) ([]store.TimelineEvent, error) {
+	return nil, nil
+}
+
+func (s incidentAPISource) IncidentEvidence(context.Context, store.Incident) ([]event.Event, error) {
+	return nil, nil
+}
+
+func (s incidentAPISource) EvidenceForIncident(context.Context, string) ([]store.Evidence, error) {
+	return nil, nil
 }

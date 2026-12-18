@@ -378,3 +378,24 @@ func (d *Daemon) Networks(ctx context.Context, limit int) ([]store.Network, erro
 func (d *Daemon) CoverageSince(ctx context.Context, since time.Time) ([]store.Coverage, error) {
 	return d.st.CoverageSince(ctx, since)
 }
+
+// SamplesBetween returns samples in [since, until], ascending.
+func (d *Daemon) SamplesBetween(ctx context.Context, since, until time.Time) ([]store.Sample, error) {
+	return d.st.SamplesBetween(ctx, since, until)
+}
+
+// EventsBetween returns timeline events in [since, until], ascending.
+func (d *Daemon) EventsBetween(ctx context.Context, since, until time.Time) ([]store.TimelineEvent, error) {
+	return d.st.EventsBetween(ctx, since, until)
+}
+
+// IncidentEvidence reconstructs the event stream the detector used to compute
+// an incident's verdict.
+func (d *Daemon) IncidentEvidence(ctx context.Context, inc store.Incident) ([]event.Event, error) {
+	return d.st.IncidentEvidence(ctx, inc)
+}
+
+// EvidenceForIncident returns the evidence files recorded for one incident id.
+func (d *Daemon) EvidenceForIncident(ctx context.Context, id string) ([]store.Evidence, error) {
+	return d.st.EvidenceForIncident(ctx, id)
+}

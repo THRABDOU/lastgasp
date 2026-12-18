@@ -19,9 +19,10 @@ const UnitName = "lastgasp.service"
 
 // SystemdSpec is everything the unit file needs.
 type SystemdSpec struct {
-	Binary string // absolute path to the lastgasp binary
-	DBPath string // SQLite file the daemon writes
-	Addr   string // loopback address the JSON API binds
+	Binary  string // absolute path to the lastgasp binary
+	DBPath  string // SQLite file the daemon writes
+	Addr    string // loopback address the JSON API binds
+	Capture bool   // pass --capture so the daemon records packets (AF_PACKET)
 }
 
 // StateDirectoryName is the systemd StateDirectory the unit asks for; systemd
@@ -62,6 +63,11 @@ func RenderSystemdUnit(spec SystemdSpec) (string, error) {
 		extraPaths = fmt.Sprintf("ReadWritePaths=%s\n", unitQuote(dbDir))
 	}
 
+	captureFlag := ""
+	if spec.Capture {
+		captureFlag = " --capture"
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, `[Unit]
 Description=LastGasp network flight recorder
@@ -71,7 +77,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%s serve --db %s --addr %s
+ExecStart=%s serve --db %s --addr %s%s
 Restart=always
 RestartSec=5
 TimeoutStopSec=10
@@ -80,9 +86,10 @@ StateDirectory=%s
 StateDirectoryMode=0750
 DynamicUser=yes
 
-# Hardening: the daemon only needs the network, netlink, loopback TCP and its
-# own state directory. It does not write anywhere else and never needs root
-# beyond CAP_NET_RAW for ICMP echo.
+# Hardening: the daemon only needs the network, netlink, packet capture
+# (AF_PACKET), loopback TCP and its own state directory. It does not write
+# anywhere else and never needs root beyond CAP_NET_RAW for ICMP echo and
+# capturing packets.
 %sNoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
@@ -94,7 +101,7 @@ ProtectKernelLogs=true
 ProtectControlGroups=true
 ProtectClock=true
 ProtectHostname=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX AF_PACKET
 RestrictNamespaces=true
 RestrictRealtime=true
 RestrictSUIDSGID=true
@@ -109,7 +116,7 @@ AmbientCapabilities=CAP_NET_RAW
 [Install]
 WantedBy=multi-user.target
 `,
-		unitQuote(spec.Binary), unitQuote(spec.DBPath), unitQuote(spec.Addr),
+		unitQuote(spec.Binary), unitQuote(spec.DBPath), unitQuote(spec.Addr), captureFlag,
 		StateDirectoryName, extraPaths)
 	return b.String(), nil
 }

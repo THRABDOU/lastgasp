@@ -16,10 +16,14 @@
 .DS_Store
 Thumbs.db
 
-# Phase 5 web app
+# Phase 5 web app: node_modules and incremental build state are ignored,
+# web/dist is committed because the Go binary embeds it and CI checks that it
+# matches the source.
 web/node_modules/
-web/dist/
+web/tsconfig.tsbuildinfo
+*.tsbuildinfo
 
 # Local scratch
 *.local.*
 *.gasp
+!examples/demo.gasp

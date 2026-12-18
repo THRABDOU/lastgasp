@@ -25,6 +25,7 @@ func newInstallCmd() *cobra.Command {
 		binary  string
 		dryRun  bool
 		noStart bool
+		capture bool
 	)
 
 	cmd := &cobra.Command{
@@ -34,6 +35,8 @@ func newInstallCmd() *cobra.Command {
 			"database path given, reloads systemd, and enables + starts the service.\n" +
 			"It needs root. Recorded data lives in the database file and is never\n" +
 			"deleted by uninstall.\n\n" +
+			"--capture adds --capture to the unit so the daemon records packets for\n" +
+			"incident replay (it keeps the same CAP_NET_RAW and gains AF_PACKET).\n" +
 			"--dry-run prints the exact unit file without touching the system.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -59,9 +62,10 @@ func newInstallCmd() *cobra.Command {
 				binary = abs
 			}
 			unit, err := service.RenderSystemdUnit(service.SystemdSpec{
-				Binary: binary,
-				DBPath: dbPath,
-				Addr:   addr,
+				Binary:  binary,
+				DBPath:  dbPath,
+				Addr:    addr,
+				Capture: capture,
 			})
 			if err != nil {
 				return &exitError{code: ExitUsage, err: err}
@@ -97,6 +101,7 @@ func newInstallCmd() *cobra.Command {
 	f.StringVar(&binary, "binary", "", "absolute path to the lastgasp binary (default: this executable)")
 	f.BoolVar(&dryRun, "dry-run", false, "print the unit file without writing or starting anything")
 	f.BoolVar(&noStart, "no-start", false, "write the unit file but do not run systemctl")
+	f.BoolVar(&capture, "capture", false, "record packets for incident replay (adds --capture to the unit)")
 	return cmd
 }
 

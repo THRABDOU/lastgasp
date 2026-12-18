@@ -12,7 +12,7 @@ import (
 type Coverage struct {
 	ID        int64     `json:"id"`
 	StartedAt time.Time `json:"started_at"`
-	EndedAt   time.Time `json:"ended_at,omitempty"`
+	EndedAt   time.Time `json:"ended_at,omitzero"`
 	Watching  bool      `json:"watching"`
 	Reason    string    `json:"reason"`
 	Note      string    `json:"note,omitempty"`

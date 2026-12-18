@@ -347,6 +347,17 @@ func Evaluate(events []event.Event) Verdict {
 func EvaluateIncident(events []event.Event, startedAt, endedAt time.Time) Verdict {
 	sorted := SortEvents(events)
 	o := observe(sorted)
+	// A lifecycle gap only taints an incident it overlaps. The daemon writes a
+	// "daemon restarted" coverage gap at the moment it starts watching; it
+	// marks the hole before this run, not a hole in an incident that opens
+	// after it. The live detector never sees that restart gap (it is written
+	// straight to the store), so a replay that read it back from the events
+	// table would call the incident unknown while the stored verdict says
+	// broken. A gap at or after startedAt still wins: that is what closes a
+	// stale incident as unknown when the daemon restarts mid-outage.
+	if !startedAt.IsZero() && !o.gapAt.IsZero() && o.gapAt.Before(startedAt) {
+		o.gapKind, o.gapAt = "", time.Time{}
+	}
 	v := evaluate(o, sorted)
 	if !startedAt.IsZero() {
 		v.StartedAt = startedAt

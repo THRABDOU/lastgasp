@@ -32,7 +32,7 @@ func TestRenderSystemdUnit(t *testing.T) {
 		"ProtectKernelTunables=true",
 		"ProtectKernelModules=true",
 		"ProtectClock=true",
-		"RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX",
+		"RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX AF_PACKET",
 		"CapabilityBoundingSet=CAP_NET_RAW",
 		"AmbientCapabilities=CAP_NET_RAW",
 		"SystemCallFilter=@system-service",
@@ -74,6 +74,56 @@ func TestRenderSystemdUnitDoesNotRunAsRoot(t *testing.T) {
 	}
 	if strings.Contains(unit, "\nUser=") {
 		t.Errorf("unit should rely on DynamicUser, not a fixed User= line:\n%s", unit)
+	}
+}
+
+func TestRenderSystemdUnitCaptureFlag(t *testing.T) {
+	off, err := RenderSystemdUnit(validSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(off, "--capture") {
+		t.Errorf("unit without Capture must not pass --capture:\n%s", off)
+	}
+	spec := validSpec()
+	spec.Capture = true
+	on, err := RenderSystemdUnit(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ExecStart=/usr/local/bin/lastgasp serve --db /var/lib/lastgasp/lastgasp.db --addr 127.0.0.1:8787 --capture\n"
+	if !strings.Contains(on, want) {
+		t.Errorf("unit with Capture missing %q:\n%s", want, on)
+	}
+}
+
+func TestRenderSystemdUnitHardeningContract(t *testing.T) {
+	unit, err := RenderSystemdUnit(validSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exactly these lines, so a future edit cannot quietly widen a capability
+	// or address family.
+	for _, exact := range []string{
+		"ProtectSystem=strict",
+		"NoNewPrivileges=true",
+		"DynamicUser=yes",
+		"StateDirectory=lastgasp",
+		"CapabilityBoundingSet=CAP_NET_RAW",
+		"AmbientCapabilities=CAP_NET_RAW",
+		"RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX AF_PACKET",
+	} {
+		if !strings.Contains(unit, exact+"\n") {
+			t.Errorf("unit missing exact setting %q:\n%s", exact, unit)
+		}
+	}
+	// CAP_NET_RAW is the only capability anywhere in the unit.
+	for _, line := range strings.Split(unit, "\n") {
+		if strings.HasPrefix(line, "CapabilityBoundingSet=") || strings.HasPrefix(line, "AmbientCapabilities=") {
+			if line != "CapabilityBoundingSet=CAP_NET_RAW" && line != "AmbientCapabilities=CAP_NET_RAW" {
+				t.Errorf("unexpected capability line %q", line)
+			}
+		}
 	}
 }
 

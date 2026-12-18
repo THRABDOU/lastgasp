@@ -9,12 +9,25 @@ says **what broke, where, and when** — with the packets to prove it.
 
 The verdict is the product. Graphs, captures and bundles are the evidence behind it.
 
+![LastGasp demo: lastgasp open examples/demo.gasp, scrubbed through the incident with the matching packets beside the timeline](docs/demo.gif)
+
+*30-second demo: `lastgasp open examples/demo.gasp` scrubbed through the incident, with
+the packets that match each moment. No root, no network, one file.* Try it yourself:
+[`examples/demo.gasp`](examples/demo.gasp) · `lastgasp open examples/demo.gasp`
+(see [`examples/README.md`](examples/README.md)).
+
 This file is the working context for the build: what the plan says, what I changed after
 reviewing it, the invariants that must not drift, and the five delivery phases.
 The original source plan is copied at [`docs/build-plan.md`](docs/build-plan.md).
 Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-1.md), then
-[`docs/phase-2.md`](docs/phase-2.md), [`docs/phase-3.md`](docs/phase-3.md), then
-[`docs/phase-4.md`](docs/phase-4.md)).
+[`docs/phase-2.md`](docs/phase-2.md), [`docs/phase-3.md`](docs/phase-3.md),
+[`docs/phase-4.md`](docs/phase-4.md), then [`docs/phase-5.md`](docs/phase-5.md)).
+
+**Using it:** [Open the UI](#open-the-ui) · [Practise with `lab`](#practise-with-lab) ·
+[Install](#install) · [Troubleshooting](docs/troubleshooting.md) ·
+[FAQ](docs/faq.md) · [Capture ethics](docs/capture-ethics.md) ·
+[Threat model](docs/threat-model.md) · [Contributing](CONTRIBUTING.md) ·
+[Dependencies](docs/dependencies.md)
 
 - **Project name:** LastGasp · CLI binary `lastgasp` · incident bundle `.gasp`
 - **Target:** Linux (x86-64, ARM64, Raspberry Pi), single host, single binary
@@ -30,7 +43,96 @@ Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-
 | 2. Always-on core | **Implemented, CI-verified** — race tests, real-daemon Linux netns lab, and 60 s live soak green; 7-day Pi/laptop soak on real hardware open | [`docs/phase-2.md`](docs/phase-2.md) |
 | 3. Detection & diagnosis | **Implemented, CI-verified** — per-layer state machines, baselines, 23 golden fixtures, replay parity, incident lab; one-week zero-false-incident soak on real hardware open | [`docs/phase-3.md`](docs/phase-3.md) |
 | 4. Flight recorder & evidence | **Implemented, CI-verified** — AF_PACKET capture behind a minimised profile, rolling ring with freeze windows, pcapng evidence with SHA-256, `.gasp` bundles with guarded import, redaction leak test, unprivileged replay and offline HTML report; a real Wireshark open, 7-day capture soak and outsider diagnosis remain real-hardware items | [`docs/phase-4.md`](docs/phase-4.md) |
-| 5. Product, UI & trust | Not started | — |
+| 5. Product, UI & trust | **Implemented, CI-verified** — embedded web UI (Now, Timeline, Incident) with token + loopback `Host`/`Origin` checks, read-only timeline/replay/bundle/SSE endpoints, rootless `lastgasp lab`, GoReleaser deb/rpm/tar.gz with `AF_PACKET` + `--capture`, fuzz smoke, license audit, AST egress assertion, threat model and docs. The formal tagged v1.0 release and the outside-tester/hardware items remain open — see [`docs/phase-5.md`](docs/phase-5.md) | [`docs/phase-5.md`](docs/phase-5.md) |
+
+---
+
+## Quick start
+
+### Try it without installing anything
+
+```sh
+git clone https://github.com/lanpus/lastgasp && cd lastgasp
+go run ./cmd/lastgasp lab --list                     # five guided failures to diagnose
+go run ./cmd/lastgasp lab dead-resolver --answer 2   # answer before the verdict is revealed
+go run ./cmd/lastgasp open examples/demo.gasp        # replay a real bundle, no root
+```
+
+### <a id="open-the-ui"></a>Open the UI
+
+A release binary (`v1.0.0` and later, or a `goreleaser` snapshot build) has the web UI
+embedded; the JSON-only API and CLI work in every build.
+
+```sh
+sudo lastgasp serve --capture --db /var/lib/lastgasp/lastgasp.db
+# stderr: lastgasp serve v1.0.0: api http://127.0.0.1:8787, ui http://127.0.0.1:8787/?token=<hex>, db …
+#         token stored in /var/lib/lastgasp/lastgasp.db.token (mode 0600)
+```
+
+Open the printed `ui` URL in a browser **on that machine** (or through an SSH tunnel to
+`127.0.0.1:8787`). The UI has three screens:
+
+- **Now** — the current verdict in one sentence and the six-rung layer ladder
+  (link → address → gateway → internet → DNS → app), updating live over SSE.
+- **Timeline** — 1 h / 6 h / 24 h / 7 d of per-layer colored bands, incident markers and
+  hatched "not watching" gaps. Click an incident to open it.
+- **Incident** — verdict, confidence, evidence with refs, ruled-out layers, next step,
+  latency charts, the summarized packet list, and **Download bundle** / **Redacted bundle**
+  buttons.
+
+The UI and the token-protected routes (`/v1/timeline`, `/v1/stream`,
+`/v1/incidents/<id>/replay`, `/v1/incidents/<id>/bundle`, `/`) require the token from
+`<db>.token` (or `--ui-token`); the server also rejects any request whose `Host` is not
+loopback and any cross-origin `Origin`. Legacy `/v1/status|samples|events|…` endpoints and
+`/healthz` stay token-free on loopback for the CLI. Use `--no-ui` to serve JSON only.
+Nothing is fetched from the internet: scripts, styles and fonts are embedded and the CSP is
+`default-src 'self'`.
+
+Want to hack on the UI? `cd web && npm ci && npm run dev` starts Vite with a proxy from
+`/v1` and `/healthz` to `http://127.0.0.1:8787`; `npm run build` rewrites `web/dist`,
+which is committed and embedded with `go:embed`.
+
+### <a id="practise-with-lab"></a>Practise with `lab`
+
+```sh
+lastgasp lab --list                     # rogue-dhcp, flapping-link, upstream-blackhole, dead-resolver, dns-hijack
+lastgasp lab rogue-dhcp                 # interactive: read the story, pick the broken layer, then see the verdict
+lastgasp lab dns-hijack --answer 2      # non-interactive; prints the question and choices, then the result
+lastgasp lab dead-resolver --answer 1 --json
+```
+
+Each scenario is a fixed event stream that is run through the same pure
+`diagnose.Evaluate` the daemon uses, so the verdict you see is the real one. No root, no
+network: it works over SSH on a laptop or in a classroom. Exit codes: `0` correct (or
+`--list`), `1` wrong answer, `3` usage error. The root-required network-namespace lab
+(`sudo go test ./lab/...`) remains for contributors and CI.
+
+### <a id="install"></a>Install
+
+Releases ship `linux/amd64` and `linux/arm64`:
+
+- `lastgasp_<version>_linux_<arch>.tar.gz` — static binary, `README.md`, `LICENSE`, `docs/`
+  and the `examples/` (try `lastgasp open examples/demo.gasp` straight from the tarball);
+- `lastgasp_<version>_linux_<arch>.deb` and `.rpm` — binary in `/usr/bin/lastgasp`, docs
+  under `/usr/share/doc/lastgasp/`;
+- `checksums.txt` — verify with `sha256sum -c checksums.txt --ignore-missing`.
+
+Then install the hardened systemd service (it needs root; the unit keeps only
+`CAP_NET_RAW`, adds `AF_PACKET` for capture, and runs as a dynamic user with a private
+state directory):
+
+```sh
+sudo lastgasp install --dry-run            # print the exact unit first
+sudo lastgasp install                      # recorder without packet capture
+sudo lastgasp install --capture            # + rolling packet capture for incident replay
+systemctl status lastgasp
+```
+
+`lastgasp install` writes `/etc/systemd/system/lastgasp.service` with the database at
+`/var/lib/lastgasp/lastgasp.db`, reloads systemd, and enables + starts it. The UI token is
+in `/var/lib/lastgasp/lastgasp.db.token`. `lastgasp uninstall` removes the unit and keeps
+your data. Building from source is `go build -trimpath -o lastgasp ./cmd/lastgasp` (the
+committed `web/dist` is embedded; Go 1.27+, no CGO).
 
 ---
 
@@ -38,6 +140,7 @@ Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-
 
 | Section | Use it for |
 | --- | --- |
+| [Quick start](#quick-start) | Lab, UI, install; where the token lives |
 | [Plan review](#2-plan-review) | Why the phases look the way they do; known gaps to close |
 | [Invariants](#3-invariants-non-negotiable) | Rules that any change must not violate |
 | [Architecture](#4-architecture) | Component boundaries and data flow |
@@ -385,6 +488,18 @@ nightly soak); install takes under a minute.
 **Guardrails:** no Windows/macOS, no central server, no SNMP/router APIs. Freeze features two
 weeks before v1.0 and spend the time on wrong-verdict fixtures.
 
+**Status:** implemented and verified in Linux CI — see [`docs/phase-5.md`](docs/phase-5.md).
+The embedded web UI is served by `lastgasp serve` at `http://127.0.0.1:<port>/?token=<token>`
+with Now / Timeline / Incident screens and live SSE updates; the API adds read-only
+`/v1/timeline`, `/v1/incidents/<id>/replay`, `/v1/incidents/<id>/bundle` and `/v1/stream`
+with loopback `Host`, `Origin` and token checks; `lastgasp lab` replays five scenarios
+without root; GoReleaser builds tarballs, deb, rpm and checksums, and the systemd unit keeps
+`CAP_NET_RAW` only while allowing `AF_PACKET` (and `--capture`); native fuzz targets,
+the license audit (`docs/dependencies.md`), the AST egress assertion
+(`internal/audit`) and [`docs/threat-model.md`](docs/threat-model.md) cover the security
+pass. The ten outside testers, the non-technical read-back, the real tagged release publish
+and the hardware items in `docs/phase-5.md` remain open.
+
 ---
 
 ## 7. Defaults
@@ -460,10 +575,14 @@ internal/store/     SQLite, migrations, retention         P2
 internal/detect/    state machines, baselines             P3
 internal/capture/   sockets, filters, ring, pcapng        P4
 internal/bundle/    export, import, redaction, report     P4
-internal/api/       HTTP, SSE                             P2 (json) → P5 (UI)
-web/                React app                             P5
+internal/academy/   rootless lab scenarios                P5
+internal/audit/     license audit + AST egress assertion  P5
+internal/api/       HTTP, SSE, token/Host/Origin checks   P2 (json) → P5 (UI)
+web/                React app + committed dist            P5
+tools/demogif/      renders docs/demo.gif from the CLI    P5
+examples/           demo.gasp + README                    P5
 lab/                netns fault scenarios                 P1 (5 faults) → P5 (mode)
-docs/               build plan, threat model, ethics      P1 → P5
+docs/               build plan, phase logs, threat model, ethics, FAQ, troubleshooting  P1 → P5
 ```
 
 ---

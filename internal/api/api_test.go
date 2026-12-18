@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lanpus/lastgasp/internal/daemon"
+	"github.com/lanpus/lastgasp/internal/event"
 	"github.com/lanpus/lastgasp/internal/store"
 )
 
@@ -27,6 +28,16 @@ type fakeSource struct {
 	lastID     string
 	err        error
 	statusCall int
+
+	// Phase 5 additions used by phase5_test.go.
+	betweenSamples   []store.Sample
+	betweenEvents    []store.TimelineEvent
+	evidenceEvents   []event.Event
+	evidence         []store.Evidence
+	lastBetweenUntil time.Time
+	betweenCalls     int
+	lastEvidenceID   string
+	exportCalls      int
 }
 
 func (f *fakeSource) Status(context.Context) daemon.Status {
@@ -64,6 +75,59 @@ func (f *fakeSource) IncidentByID(_ context.Context, id string) (store.Incident,
 		}
 	}
 	return store.Incident{}, false, nil
+}
+
+// Phase 5: the range and evidence methods of Source. The fake returns the
+// same rows as the recent queries filtered to [since, until]; tests may set
+// evidence/evidenceEvents explicitly.
+func (f *fakeSource) SamplesBetween(_ context.Context, since, until time.Time) ([]store.Sample, error) {
+	f.lastSince = since
+	f.lastBetweenUntil = until
+	f.betweenCalls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.betweenSamples != nil {
+		return f.betweenSamples, nil
+	}
+	var out []store.Sample
+	for _, s := range f.samples {
+		if !s.At.Before(since) && !s.At.After(until) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+func (f *fakeSource) EventsBetween(_ context.Context, since, until time.Time) ([]store.TimelineEvent, error) {
+	f.lastBetweenUntil = until
+	f.betweenCalls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.betweenEvents != nil {
+		return f.betweenEvents, nil
+	}
+	var out []store.TimelineEvent
+	for _, e := range f.events {
+		if !e.At.Before(since) && !e.At.After(until) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+func (f *fakeSource) IncidentEvidence(_ context.Context, inc store.Incident) ([]event.Event, error) {
+	f.lastEvidenceID = inc.ID
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.evidenceEvents, nil
+}
+func (f *fakeSource) EvidenceForIncident(_ context.Context, id string) ([]store.Evidence, error) {
+	f.lastEvidenceID = id
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.evidence, nil
 }
 
 func newFake() *fakeSource {

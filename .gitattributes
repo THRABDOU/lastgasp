@@ -6,3 +6,6 @@
 *.jpg binary
 *.gif binary
 *.gasp binary
+
+# Built UI assets are generated: keep them out of diffs and language stats.
+web/dist/** -text -diff linguist-generated=true

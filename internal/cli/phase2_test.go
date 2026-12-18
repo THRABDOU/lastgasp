@@ -200,6 +200,18 @@ func (f fakeSource) Incidents(context.Context, int) ([]store.Incident, error) {
 func (f fakeSource) IncidentByID(context.Context, string) (store.Incident, bool, error) {
 	return store.Incident{}, false, nil
 }
+func (f fakeSource) SamplesBetween(context.Context, time.Time, time.Time) ([]store.Sample, error) {
+	return nil, nil
+}
+func (f fakeSource) EventsBetween(context.Context, time.Time, time.Time) ([]store.TimelineEvent, error) {
+	return nil, nil
+}
+func (f fakeSource) IncidentEvidence(context.Context, store.Incident) ([]event.Event, error) {
+	return nil, nil
+}
+func (f fakeSource) EvidenceForIncident(context.Context, string) ([]store.Evidence, error) {
+	return nil, nil
+}
 
 func decodeStatus(t *testing.T, out string) daemon.Status {
 	t.Helper()

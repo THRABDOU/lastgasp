@@ -20,9 +20,31 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: go mod download
+        run: go mod download
+
+      - name: web build and dist in sync
+        run: |
+          set -euo pipefail
+          cd web
+          npm ci --no-audit --no-fund
+          npm run build
+          cd ..
+          if [ -n "$(git status --porcelain -- web/dist)" ]; then
+            echo "web/dist is out of sync with web/src. Run 'cd web && npm ci && npm run build' and commit web/dist."
+            git status --short -- web/dist
+            exit 1
+          fi
+
       - name: gofmt
         run: |
-          unformatted="$(gofmt -l ./cmd ./internal ./lab)"
+          unformatted="$(gofmt -l ./cmd ./internal ./lab ./web ./tools)"
           if [ -n "$unformatted" ]; then
             echo "These files need gofmt -w:"
             echo "$unformatted"
@@ -44,9 +66,10 @@ jobs:
       - name: cross-compile tests for linux (typecheck Linux-only files)
         run: |
           mkdir -p /tmp/lastgasp-tests
-          for pkg in diagnose watch doctor probe event cli daemon api service store schedule stats detect capture bundle; do
+          for pkg in diagnose watch doctor probe event cli daemon api service store schedule stats detect capture bundle academy audit; do
             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "/tmp/lastgasp-tests/${pkg}.test" "./internal/${pkg}"
           done
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o /tmp/lastgasp-tests/web.test ./web
 
   lab:
     name: linux network-namespace lab
@@ -105,3 +128,82 @@ jobs:
           cat /tmp/soak/report.txt || true
           echo "--- serve.log ---"
           tail -n 30 /tmp/soak/serve.log || true
+
+  package:
+    name: package (goreleaser snapshot)
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: run GoReleaser snapshot
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+
+      - name: list and verify artifacts
+        run: |
+          set -euo pipefail
+          ls -lh dist/
+          cd dist
+          sha256sum -c checksums.txt
+          for pat in 'lastgasp_*_linux_amd64.tar.gz' 'lastgasp_*_linux_arm64.tar.gz' '*.deb' '*.rpm'; do
+            count=$(ls $pat 2>/dev/null | wc -l)
+            echo "$pat: $count"
+            test "$count" -ge 1
+          done
+          # The tarball must carry the binary, the README and the docs.
+          tar -tzf lastgasp_*_linux_amd64.tar.gz | sort | tee /tmp/tarball.txt
+          grep -qE '(^|/)lastgasp$' /tmp/tarball.txt
+          grep -q 'README.md$' /tmp/tarball.txt
+          grep -q 'LICENSE$' /tmp/tarball.txt
+          grep -q 'docs/demo.gif$' /tmp/tarball.txt
+
+      - name: upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lastgasp-snapshot
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  fuzz:
+    name: fuzz smoke
+    runs-on: ubuntu-latest
+    needs: test
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: fuzz pcapng reader
+        run: go test ./internal/capture -run=^$ -fuzz=FuzzReadPcapng -fuzztime=8s
+
+      - name: fuzz frame parser (ethernet, IP, TCP/UDP, DHCP, DNS, ARP)
+        run: go test ./internal/capture -run=^$ -fuzz=FuzzParseFrame -fuzztime=8s
+
+      - name: fuzz redactor
+        run: go test ./internal/capture -run=^$ -fuzz=FuzzRedactorFrame -fuzztime=8s
+
+      - name: fuzz bundle reader
+        run: go test ./internal/bundle -run=^$ -fuzz=FuzzRead -fuzztime=8s
+
+      - name: fuzz diagnosis rules
+        run: go test ./internal/diagnose -run=^$ -fuzz=FuzzEvaluate -fuzztime=8s

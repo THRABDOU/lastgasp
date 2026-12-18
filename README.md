@@ -13,7 +13,8 @@ This file is the working context for the build: what the plan says, what I chang
 reviewing it, the invariants that must not drift, and the five delivery phases.
 The original source plan is copied at [`docs/build-plan.md`](docs/build-plan.md).
 Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-1.md), then
-[`docs/phase-2.md`](docs/phase-2.md), then [`docs/phase-3.md`](docs/phase-3.md)).
+[`docs/phase-2.md`](docs/phase-2.md), [`docs/phase-3.md`](docs/phase-3.md), then
+[`docs/phase-4.md`](docs/phase-4.md)).
 
 - **Project name:** LastGasp · CLI binary `lastgasp` · incident bundle `.gasp`
 - **Target:** Linux (x86-64, ARM64, Raspberry Pi), single host, single binary
@@ -28,7 +29,7 @@ Per-phase build logs live in `docs/` (start with [`docs/phase-1.md`](docs/phase-
 | 1. Foundations & `lastgasp doctor` | **Verified** — code, tests, CI, cross-builds, and the five-fault Linux netns lab all green | [`docs/phase-1.md`](docs/phase-1.md) |
 | 2. Always-on core | **Implemented, CI-verified** — race tests, real-daemon Linux netns lab, and 60 s live soak green; 7-day Pi/laptop soak on real hardware open | [`docs/phase-2.md`](docs/phase-2.md) |
 | 3. Detection & diagnosis | **Implemented, CI-verified** — per-layer state machines, baselines, 23 golden fixtures, replay parity, incident lab; one-week zero-false-incident soak on real hardware open | [`docs/phase-3.md`](docs/phase-3.md) |
-| 4. Flight recorder & evidence | Not started | — |
+| 4. Flight recorder & evidence | **Implemented, CI-verified** — AF_PACKET capture behind a minimised profile, rolling ring with freeze windows, pcapng evidence with SHA-256, `.gasp` bundles with guarded import, redaction leak test, unprivileged replay and offline HTML report; a real Wireshark open, 7-day capture soak and outsider diagnosis remain real-hardware items | [`docs/phase-4.md`](docs/phase-4.md) |
 | 5. Product, UI & trust | Not started | — |
 
 ---
@@ -342,6 +343,16 @@ events, it is not done.
 **Exit gate:** Wireshark opens the pcapng and shows pre-incident traffic; a redacted bundle
 passes the leak test; `lastgasp open` runs as an unprivileged user; an outsider diagnoses a real
 incident from the bundle alone.
+
+**Status:** implemented and verified in Linux CI — see [`docs/phase-4.md`](docs/phase-4.md).
+The capture socket (`internal/priv`), profile, ring, freeze window, pcapng writer, redactor and
+bundle are built; `lastgasp serve --capture …` freezes each closed incident into a pcapng with
+its SHA-256 recorded; `lastgasp export <id> [--redact]` writes a `.gasp` bundle and
+`lastgasp open <file>` replays it unprivileged (`--at`, `--window`, `--json`, `--html`). The
+Linux netns lab captures real frames on `lgc0`, freezes a link incident's window, verifies the
+pcapng opens and has packets from before the incident, replays the export and checks that the
+redacted bundle contains none of the lab's addresses or names. Opening the file in Wireshark on
+a desktop, the 7-day capture soak and an outsider reading a real incident remain open items.
 
 **Guardrails:** no web server UI, no lab mode. Capture stays on the minimal profile.
 

@@ -73,6 +73,13 @@ func (p *serveProc) wait(t *testing.T, timeout time.Duration) error {
 
 func (l *lab) startServe(t *testing.T, dbPath string) *serveProc {
 	t.Helper()
+	return l.startServeExtra(t, dbPath)
+}
+
+// startServeExtra starts serve with additional flags (Phase 4 uses it to turn
+// the flight recorder on).
+func (l *lab) startServeExtra(t *testing.T, dbPath string, extra ...string) *serveProc {
+	t.Helper()
 	args := []string{
 		"netns", "exec", l.nsClient, l.binary,
 		"serve",
@@ -90,6 +97,7 @@ func (l *lab) startServe(t *testing.T, dbPath string) *serveProc {
 		"--public-dns", labPublicDNS,
 		"--dns-name", "lab.test",
 	}
+	args = append(args, extra...)
 
 	p := &serveProc{
 		cmd:    exec.Command("ip", args...),

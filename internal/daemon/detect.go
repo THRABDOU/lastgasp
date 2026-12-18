@@ -31,6 +31,12 @@ func (d *Daemon) applyDetectStep(step detect.Step) {
 			d.mu.Unlock()
 		}
 		cancel()
+		// A closed incident freezes the packets that prove it.
+		if d.capture != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			d.captureIncident(ctx, inc)
+			cancel()
+		}
 	}
 	if step.Speedup > 0 {
 		d.sched.SetSpeedup(step.Speedup)

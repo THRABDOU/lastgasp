@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/lanpus/lastgasp/internal/api"
+	"github.com/lanpus/lastgasp/internal/capture"
 	"github.com/lanpus/lastgasp/internal/daemon"
 	"github.com/lanpus/lastgasp/internal/priv"
 	"github.com/lanpus/lastgasp/internal/probe"
@@ -37,6 +38,14 @@ func newServeCmd() *cobra.Command {
 		noICMP          bool
 		budget          int
 		parallel        int
+
+		captureOn        bool
+		captureIface     string
+		captureProfile   string
+		capturePromisc   bool
+		captureDir       string
+		captureRingBytes int64
+		captureRingAge   time.Duration
 	)
 
 	cmd := &cobra.Command{
@@ -58,6 +67,18 @@ func newServeCmd() *cobra.Command {
 			}
 			if err := checkLoopbackAddr(addr); err != nil {
 				return err
+			}
+			profile, err := capture.ParseProfile(captureProfile)
+			if err != nil {
+				return &exitError{code: ExitUsage, err: err}
+			}
+			if capturePromisc {
+				fmt.Fprintln(cmd.ErrOrStderr(),
+					"lastgasp: promiscuous mode is on: every frame on the wire is captured, not only this machine's traffic.")
+			}
+			if captureOn && profile == capture.ProfileFull {
+				fmt.Fprintln(cmd.ErrOrStderr(),
+					"lastgasp: the full capture profile keeps every packet in full. It is more data than most incidents need.")
 			}
 
 			// Bind first so a busy port fails before anything touches the DB.
@@ -87,6 +108,15 @@ func newServeCmd() *cobra.Command {
 				BudgetPerMinute:  budget,
 				MaxParallel:      parallel,
 				Pinger:           pinger,
+				Capture: daemon.CaptureConfig{
+					Enabled:     captureOn,
+					Interface:   captureIface,
+					Profile:     profile,
+					Promiscuous: capturePromisc,
+					EvidenceDir: captureDir,
+					RingBytes:   captureRingBytes,
+					RingAge:     captureRingAge,
+				},
 			}
 			d, err := daemon.New(opts)
 			if err != nil {
@@ -167,6 +197,13 @@ func newServeCmd() *cobra.Command {
 	f.BoolVar(&noICMP, "no-icmp", false, "skip ICMP echo probes (useful without raw socket permission)")
 	f.IntVar(&budget, "budget", 240, "global probe budget in probes per minute (shared by all layers)")
 	f.IntVar(&parallel, "parallel", 2, "maximum concurrent probes inside one layer cycle")
+	f.BoolVar(&captureOn, "capture", false, "capture packets into a rolling ring and freeze them per incident")
+	f.StringVar(&captureIface, "capture-iface", "", "interface to capture on (default: the default-route interface)")
+	f.StringVar(&captureProfile, "capture-profile", capture.ProfileNameMinimal, "capture profile: minimal (ARP, DHCP, DNS, ICMP full; TCP flags headers only) or full")
+	f.BoolVar(&capturePromisc, "capture-promiscuous", false, "capture every frame on the wire, not only this machine's traffic")
+	f.StringVar(&captureDir, "capture-dir", "", "directory for the frozen pcapng files (default: an evidence directory next to the database)")
+	f.Int64Var(&captureRingBytes, "capture-ring-bytes", 64<<20, "memory budget of the rolling capture ring")
+	f.DurationVar(&captureRingAge, "capture-ring-age", 10*time.Minute, "how far back the rolling capture ring reaches")
 	return cmd
 }
 

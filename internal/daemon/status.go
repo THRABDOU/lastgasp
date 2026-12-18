@@ -129,6 +129,7 @@ type Status struct {
 	Lifecycle       *LifecycleCounters       `json:"lifecycle,omitempty"`
 	Incidents       *IncidentStatus          `json:"incidents,omitempty"`
 	Detector        *DetectorStatus          `json:"detector,omitempty"`
+	Capture         *CaptureStatus           `json:"capture,omitempty"`
 	Process         *stats.Snapshot          `json:"process,omitempty"`
 	Networks        []store.Network          `json:"networks,omitempty"`
 	RecentSamples   []store.Sample           `json:"recent_samples,omitempty"`
@@ -188,6 +189,10 @@ func (d *Daemon) Status(ctx context.Context) Status {
 			Errors:    d.detectErrors,
 			LastError: d.detectLastErr,
 		},
+	}
+	if d.capture != nil {
+		cs := d.capture.status()
+		st.Capture = &cs
 	}
 	if gw := d.snap.Gateway(); gw.IsValid() {
 		st.Gateway = gw.String()

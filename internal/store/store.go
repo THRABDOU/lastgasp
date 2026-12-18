@@ -24,7 +24,7 @@ import (
 )
 
 // SchemaVersion is the version this binary migrates a database to.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // ErrNoDatabase means a read-only open found no database file.
 var ErrNoDatabase = errors.New("store: no database at that path")
@@ -244,6 +244,28 @@ var migrations = []migration{{
 		)`,
 		`CREATE INDEX incidents_started ON incidents(started_at)`,
 		`CREATE INDEX incidents_phase ON incidents(phase)`,
+	},
+}, {
+	// Phase 4: the evidence files (the packets) of an incident. The row keeps
+	// the path, the size and the hash of the file so a report can prove what
+	// it is showing.
+	version: 3,
+	stmts: []string{
+		`CREATE TABLE evidence (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			incident_id TEXT    NOT NULL DEFAULT '',
+			kind        TEXT    NOT NULL,
+			path        TEXT    NOT NULL,
+			sha256      TEXT    NOT NULL DEFAULT '',
+			bytes       INTEGER NOT NULL DEFAULT 0,
+			from_at     INTEGER NOT NULL,
+			to_at       INTEGER NOT NULL,
+			packets     INTEGER NOT NULL DEFAULT 0,
+			truncated   INTEGER NOT NULL DEFAULT 0,
+			cut_note    TEXT    NOT NULL DEFAULT '',
+			created_at  INTEGER NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX evidence_incident_kind ON evidence(incident_id, kind)`,
 	},
 }}
 

@@ -1,0 +1,124 @@
+package capture
+
+import (
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
+)
+
+// PcapngOptions describes how a capture file is written.
+type PcapngOptions struct {
+	// Interface is the name of the interface the packets came from.
+	Interface string
+	// Comment is written into the section header.
+	Comment string
+	// Application names the writer. Default "lastgasp".
+	Application string
+	// Filter describes the capture profile in the interface block, so a file
+	// opened in Wireshark says what it is.
+	Filter string
+}
+
+func (o PcapngOptions) withDefaults() PcapngOptions {
+	if o.Application == "" {
+		o.Application = "lastgasp"
+	}
+	return o
+}
+
+// WritePcapng writes packets as a pcapng file. The file opens in Wireshark
+// and in tcpdump: the format is the one everybody already has tools for.
+func WritePcapng(w io.Writer, pkts []Packet, opts PcapngOptions) error {
+	opts = opts.withDefaults()
+	iface := pcapgo.DefaultNgInterface
+	iface.Name = opts.Interface
+	iface.LinkType = layers.LinkTypeEthernet
+	iface.Filter = opts.Filter
+	iface.Description = "LastGasp flight recorder capture"
+
+	section := pcapgo.DefaultNgWriterOptions.SectionInfo
+	section.Application = opts.Application
+	section.Comment = opts.Comment
+
+	nw, err := pcapgo.NewNgWriterInterface(w, iface, pcapgo.NgWriterOptions{SectionInfo: section})
+	if err != nil {
+		return fmt.Errorf("capture: write pcapng header: %w", err)
+	}
+	for _, p := range pkts {
+		ci := gopacket.CaptureInfo{
+			Timestamp:      p.At,
+			CaptureLength:  len(p.Data),
+			Length:         p.OrigLen,
+			InterfaceIndex: 0,
+		}
+		if ci.Length < ci.CaptureLength {
+			ci.Length = ci.CaptureLength
+		}
+		if err := nw.WritePacket(ci, p.Data); err != nil {
+			return fmt.Errorf("capture: write pcapng packet: %w", err)
+		}
+	}
+	if err := nw.Flush(); err != nil {
+		return fmt.Errorf("capture: flush pcapng: %w", err)
+	}
+	return nil
+}
+
+// ReadPcapng reads a pcapng file back into packets. It exists so the writer
+// can be checked against an independent reader, and so the bundle reader can
+// show the packets of an imported file.
+func ReadPcapng(r io.Reader) ([]Packet, error) {
+	nr, err := pcapgo.NewNgReader(r, pcapgo.DefaultNgReaderOptions)
+	if err != nil {
+		return nil, fmt.Errorf("capture: read pcapng: %w", err)
+	}
+	var out []Packet
+	for {
+		data, ci, err := nr.ReadPacketData()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("capture: read pcapng packet: %w", err)
+		}
+		p := Packet{
+			At:      ci.Timestamp,
+			Data:    append([]byte(nil), data...),
+			OrigLen: ci.Length,
+		}
+		if p.OrigLen < len(p.Data) {
+			p.OrigLen = len(p.Data)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// PacketSummary is one line of a packet list.
+type PacketSummary struct {
+	At     time.Time `json:"at"`
+	Length int       `json:"length"`
+	Kept   int       `json:"kept"`
+	Note   string    `json:"note,omitempty"`
+	Frame  Frame     `json:"frame"`
+}
+
+// Summarize describes a packet in one line: what it was and how much of it
+// was kept.
+func Summarize(p Packet) PacketSummary {
+	f, ok := ParseFrame(p.Data)
+	if !ok {
+		return PacketSummary{At: p.At, Length: p.OrigLen, Kept: len(p.Data), Note: p.Note}
+	}
+	return PacketSummary{
+		At:     p.At,
+		Length: p.OrigLen,
+		Kept:   len(p.Data),
+		Note:   p.Note,
+		Frame:  f,
+	}
+}

@@ -44,7 +44,7 @@ jobs:
       - name: cross-compile tests for linux (typecheck Linux-only files)
         run: |
           mkdir -p /tmp/lastgasp-tests
-          for pkg in diagnose watch doctor probe event cli daemon api service store schedule stats detect; do
+          for pkg in diagnose watch doctor probe event cli daemon api service store schedule stats detect capture bundle; do
             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "/tmp/lastgasp-tests/${pkg}.test" "./internal/${pkg}"
           done
 
@@ -74,7 +74,7 @@ jobs:
           go build -trimpath -o /tmp/lastgasp-lab-bin ./cmd/lastgasp
           go test -c -o /tmp/lastgasp-lab.test ./lab
 
-      - name: run the five-fault lab, the daemon lab and the incident lab
+      - name: run the five-fault lab, the daemon lab, the incident lab and the capture lab
         run: sudo env LASTGASP_BIN=/tmp/lastgasp-lab-bin /tmp/lastgasp-lab.test -test.v -test.timeout 10m
 
   soak:

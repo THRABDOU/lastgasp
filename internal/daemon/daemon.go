@@ -58,6 +58,12 @@ type Options struct {
 	// the build plan (3-of-5 threshold, 30 s recovery, 2-minute flap merge).
 	Detect detect.Config
 
+	// Capture turns the flight recorder on. It is off by default.
+	Capture CaptureConfig
+	// CaptureSource replaces the privileged packet socket. Tests use it to
+	// feed frames without any privileges.
+	CaptureSource CaptureSource
+
 	Pinger      probe.Pinger
 	Snapshotter watch.Snapshotter
 	Watcher     watch.Watcher
@@ -150,6 +156,7 @@ type Daemon struct {
 	sched       *schedule.Scheduler
 	statsReader *stats.Reader
 	detector    *detect.Engine
+	capture     *captureManager
 
 	mu sync.RWMutex
 	// lifecycle / run
@@ -211,6 +218,9 @@ func New(opts Options) (*Daemon, error) {
 		detectCfg.Now = opts.Now
 	}
 	d.detector = detect.New(detectCfg)
+	if opts.Capture.Enabled {
+		d.capture = newCaptureManager(opts.Capture.withDefaults(opts.DBPath), opts.Now, st)
+	}
 	return d, nil
 }
 
@@ -335,6 +345,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	if d.opts.Lifecycle != nil {
 		run(func() { d.opts.Lifecycle(ctx, d.emit) })
+	}
+	if d.capture != nil {
+		run(func() { d.runCapture(ctx, d.opts.CaptureSource) })
 	}
 
 	<-ctx.Done()

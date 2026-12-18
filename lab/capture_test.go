@@ -40,12 +40,22 @@ func TestLabCaptureFlightRecorder(t *testing.T) {
 	t.Logf("serve API at %s, capture evidence in %s", p.api, evDir)
 
 	// --- the ring fills with real traffic ----------------------------------
-	st := waitStatus(t, 30*time.Second, "the flight recorder to keep real packets in its ring",
+	// Wait until the daemon has probed the gateway (so ARP has resolved its
+	// MAC) as well as for the capture ring to hold real frames.
+	st := waitStatus(t, 30*time.Second, "the flight recorder to keep real packets in its ring and the gateway to resolve",
 		func() (daemon.Status, int) { return l.status(t, p.api) },
 		func(s daemon.Status) bool {
-			return s.Capture != nil && s.Capture.Enabled && s.Capture.Running &&
-				s.Capture.Interface == "lgc0" && s.Capture.Profile == "minimal" &&
-				s.Capture.Ring.Kept >= 5 && s.Capture.Errors == 0
+			if s.Capture == nil || !s.Capture.Enabled || !s.Capture.Running ||
+				s.Capture.Interface != "lgc0" || s.Capture.Profile != "minimal" ||
+				s.Capture.Ring.Kept < 5 || s.Capture.Errors != 0 {
+				return false
+			}
+			for _, n := range s.Networks {
+				if n.Iface == "lgc0" && n.GatewayIP == gatewayIP && n.GatewayMAC != "" {
+					return true
+				}
+			}
+			return false
 		})
 	t.Logf("capture ring: seen=%d kept=%d filtered=%d bytes=%d packets=%d segments=%d",
 		st.Capture.Ring.Seen, st.Capture.Ring.Kept, st.Capture.Ring.Filtered,

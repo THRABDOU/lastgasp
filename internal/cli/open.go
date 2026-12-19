@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -105,6 +107,26 @@ func parseScrubTime(at string, replay *bundle.Replay) (time.Time, error) {
 // writeReplay prints the bundle: the verdict first, then the timeline, then
 // the state at the scrubbed moment.
 func writeReplay(w io.Writer, b *bundle.Bundle, replay *bundle.Replay, scrub time.Time, window time.Duration, c *colorizer, withPackets bool) {
+	var v diagnose.Verdict
+	if err := json.Unmarshal(b.Incident.Verdict, &v); err == nil && v.Status != "" {
+		fmt.Fprintf(w, "%s\n", c.bold("Verdict"))
+		fmt.Fprintf(w, "  status:     %s\n", c.status(v.Status))
+		fmt.Fprintf(w, "  confidence: %s\n", v.Confidence)
+		if v.BrokenLayer != "" {
+			fmt.Fprintf(w, "  layer:      %s\n", v.BrokenLayer)
+		}
+		if v.Verdict != "" {
+			writeProse(w, "  ", v.Verdict)
+		}
+		if v.NextStep != "" {
+			writeProse(w, "  next step:  ", v.NextStep)
+		}
+		if len(v.RuledOut) > 0 {
+			fmt.Fprintf(w, "  ruled out:  %s\n", strings.Join(v.RuledOut, ", "))
+		}
+		fmt.Fprintln(w)
+	}
+
 	fmt.Fprintf(w, "%s\n", c.bold("Bundle "+b.Incident.ID))
 	fmt.Fprintf(w, "  format:     %s\n", b.Manifest.Format)
 	fmt.Fprintf(w, "  created:    %s\n", b.Manifest.CreatedAt.UTC().Format(time.RFC3339))
@@ -119,26 +141,6 @@ func writeReplay(w io.Writer, b *bundle.Bundle, replay *bundle.Replay, scrub tim
 	fmt.Fprintf(w, "  events:     %d\n", len(b.Events))
 	fmt.Fprintf(w, "  packets:    %d\n", len(b.Packets))
 	fmt.Fprintln(w)
-
-	var v diagnose.Verdict
-	if err := json.Unmarshal(b.Incident.Verdict, &v); err == nil && v.Status != "" {
-		fmt.Fprintf(w, "%s\n", c.bold("Verdict"))
-		fmt.Fprintf(w, "  status:     %s\n", c.status(v.Status))
-		fmt.Fprintf(w, "  confidence: %s\n", v.Confidence)
-		if v.BrokenLayer != "" {
-			fmt.Fprintf(w, "  layer:      %s\n", v.BrokenLayer)
-		}
-		if v.Verdict != "" {
-			fmt.Fprintf(w, "  %s\n", v.Verdict)
-		}
-		if v.NextStep != "" {
-			fmt.Fprintf(w, "  next step:  %s\n", v.NextStep)
-		}
-		if len(v.RuledOut) > 0 {
-			fmt.Fprintf(w, "  ruled out:  %s\n", strings.Join(v.RuledOut, ", "))
-		}
-		fmt.Fprintln(w)
-	}
 
 	if !scrub.IsZero() {
 		fmt.Fprintf(w, "%s %s\n", c.bold("At"), scrub.UTC().Format(time.RFC3339))
@@ -175,7 +177,7 @@ func writeReplay(w io.Writer, b *bundle.Bundle, replay *bundle.Replay, scrub tim
 		fmt.Fprintf(w, "%s (%d)\n", c.bold("Packets"), len(pkts))
 		for _, p := range pkts {
 			sum := capture.Summarize(p)
-			fmt.Fprintf(w, "  %s  %-28s %4d B kept %4d B on the wire\n",
+			fmt.Fprintf(w, "  %s  %-24s  kept %4d B  wire %4d B\n",
 				p.At.UTC().Format("15:04:05.000"),
 				packetLine(sum),
 				sum.Kept,
@@ -236,7 +238,7 @@ func newColorizer(w io.Writer, mode string) *colorizer {
 	case "never":
 		return &colorizer{enabled: false}
 	}
-	return &colorizer{enabled: isTerminal(w)}
+	return &colorizer{enabled: os.Getenv("NO_COLOR") == "" && isTerminal(w)}
 }
 
 // isTerminal reports whether the writer looks like a terminal.
@@ -291,4 +293,28 @@ func (c *colorizer) state(s string) string {
 	default:
 		return c.grey(s)
 	}
+}
+
+// writeProse wraps human-facing text while leaving JSON and identifiers intact.
+func writeProse(w io.Writer, prefix, text string) {
+	if !isTerminal(w) {
+		fmt.Fprintln(w, prefix+text)
+		return
+	}
+	width := 80
+	if columns, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && columns >= 32 && columns < 120 {
+		width = columns
+	}
+	line := prefix
+	for _, word := range strings.Fields(text) {
+		if len(line) > len(prefix) && utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) > width {
+			fmt.Fprintln(w, line)
+			line = strings.Repeat(" ", len(prefix))
+		}
+		if len(line) > len(prefix) {
+			line += " "
+		}
+		line += word
+	}
+	fmt.Fprintln(w, line)
 }

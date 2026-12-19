@@ -1,6 +1,5 @@
 // Typed access to the LastGasp localhost API. Every call goes to the same
-// origin that served the page; the token is carried as ?token= so the SSE
-// stream and plain <a href> bundle downloads work the same way as fetch().
+// origin that served the page. Only EventSource needs a query token.
 
 export class UnauthorizedError extends Error {
   constructor() {
@@ -32,6 +31,7 @@ export function readToken(): string {
       } catch {
         // private mode or storage disabled: the URL token still works
       }
+
       return fromQuery;
     }
     return window.localStorage.getItem(TOKEN_KEY) ?? "";
@@ -75,9 +75,9 @@ function withToken(path: string, token: string): string {
 }
 
 async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(withToken(path, getToken()), {
+  const res = await fetch(path, {
     signal,
-    headers: { Accept: "application/json" },
+    headers: { Authorization: "Bearer " + getToken(), Accept: "application/json" },
     cache: "no-store",
   });
   if (res.status === 401) throw new UnauthorizedError();
@@ -148,6 +148,7 @@ export interface Status {
   schema: string;
   source: string;
   version?: string;
+  capture?: { enabled: boolean; running: boolean; kernel_drops?: number; ring?: { packets: number } };
   daemon_running: boolean;
   at: string;
   started_at?: string;
@@ -161,7 +162,14 @@ export interface Status {
   coverage?: CoverageSummary;
   current_coverage?: Coverage;
   probes?: Record<string, ProbeCounters>;
-  incidents?: { open: number; total: number; latest_id?: string; latest_layer?: string; latest_phase?: string; latest_kind?: string };
+  incidents?: {
+    open: number;
+    total: number;
+    latest_id?: string;
+    latest_layer?: string;
+    latest_phase?: string;
+    latest_kind?: string;
+  };
   notes?: string[];
 }
 
@@ -310,9 +318,12 @@ export interface StreamEvent {
 // --- endpoints -----------------------------------------------------------------
 
 export const getStatus = (signal?: AbortSignal) => getJSON<Status>("/v1/status", signal);
-export const getNetworks = (limit = 10, signal?: AbortSignal) => getJSON<{ networks: Network[] }>(`/v1/networks?limit=${limit}`, signal);
-export const getIncidents = (limit = 50, signal?: AbortSignal) => getJSON<{ incidents: Incident[] }>(`/v1/incidents?limit=${limit}`, signal);
-export const getIncident = (id: string, signal?: AbortSignal) => getJSON<IncidentEnvelope>(`/v1/incidents/${encodeURIComponent(id)}`, signal);
+export const getNetworks = (limit = 10, signal?: AbortSignal) =>
+  getJSON<{ networks: Network[] }>(`/v1/networks?limit=${limit}`, signal);
+export const getIncidents = (limit = 50, signal?: AbortSignal) =>
+  getJSON<{ incidents: Incident[] }>(`/v1/incidents?limit=${limit}`, signal);
+export const getIncident = (id: string, signal?: AbortSignal) =>
+  getJSON<IncidentEnvelope>(`/v1/incidents/${encodeURIComponent(id)}`, signal);
 export const getReplay = (id: string, at?: string, packetsAll?: boolean, signal?: AbortSignal) => {
   const q = new URLSearchParams();
   if (at) q.set("at", at);
@@ -327,8 +338,7 @@ export const getTimeline = (since: Date, until: Date, signal?: AbortSignal) => {
 
 export function bundleURL(id: string, redact: boolean): string {
   const q = new URLSearchParams({ redact: redact ? "1" : "0" });
-  const token = getToken();
-  if (token) q.set("token", token);
+
   return `/v1/incidents/${encodeURIComponent(id)}/bundle?${q.toString()}`;
 }
 

@@ -19,6 +19,7 @@ import {
 import ExportButtons from "../components/ExportButtons";
 import IncidentBadge, { incidentTone } from "../components/IncidentBadge";
 import LatencyChart from "../components/LatencyChart";
+import Medusa from "../components/Medusa";
 import PacketList from "../components/PacketList";
 
 interface Props {
@@ -104,7 +105,11 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
       const endRow = env.incident.ended_at || env.incident.closed_at;
       const end = (endRow ? new Date(endRow).getTime() : Date.now()) + 5 * 60 * 1000;
       try {
-        const tl = await getTimeline(new Date(Math.max(start, end - 31 * 24 * 3600 * 1000)), new Date(end), ctrl.signal);
+        const tl = await getTimeline(
+          new Date(Math.max(start, end - 31 * 24 * 3600 * 1000)),
+          new Date(end),
+          ctrl.signal,
+        );
         if (ctrl.signal.aborted) return;
         setTimeline(tl);
         setTimelineNote("");
@@ -139,18 +144,27 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
     for (const p of replay.packets) times.push(new Date(p.at).getTime());
     const endRow = incident.ended_at || incident.closed_at;
     if (endRow) times.push(new Date(endRow).getTime());
-    const from = Math.min(...times);
-    const to = Math.max(...times);
+    const from = times.reduce((a, b) => Math.min(a, b));
+    const to = times.reduce((a, b) => Math.max(a, b));
     return { from, to: to > from ? to : from + 1000 };
   }, [replay, incident]);
 
+  const pending = useRef<AbortController | null>(null);
+  const [requested, setRequested] = useState<number | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
   const scrubTo = useCallback(
     async (iso: string) => {
+      pending.current?.abort();
+      const request = new AbortController();
+      pending.current = request;
+      setRequested(Date.parse(iso));
       setScrubbing(true);
       try {
-        const rep = await getReplay(id, iso, allPackets);
+        const rep = await getReplay(id, iso, allPackets, request.signal);
+        if (request.signal.aborted) return;
         setScrub({ at: iso, replay: rep });
       } catch (err) {
+        if (request.signal.aborted) return;
         if (err instanceof UnauthorizedError) {
           onUnauthorized();
           return;
@@ -158,21 +172,27 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
         // A failed scrub keeps the previous view; surface the reason inline.
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setScrubbing(false);
+        if (!request.signal.aborted) {
+          setRequested(null);
+          setScrubbing(false);
+        }
       }
     },
     [id, allPackets, onUnauthorized],
   );
 
   const showAllPackets = useCallback(async () => {
-    setAllPackets(true);
+    setScrubbing(true);
     try {
       const at = scrub?.at;
       const rep = await getReplay(id, at, true);
+      setAllPackets(true);
       if (at) setScrub({ at, replay: rep });
       else setReplay(rep);
     } catch (err) {
       handleErr(err, setError);
+    } finally {
+      setScrubbing(false);
     }
   }, [id, scrub, handleErr]);
 
@@ -180,7 +200,9 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
     return (
       <div className="card">
         <h2>Incident not found</h2>
-        <p>There is no incident with the id <code>{id}</code> in this database.</p>
+        <p>
+          There is no incident with the id <code>{id}</code> in this database.
+        </p>
         <a className="btn" href="#/timeline">
           ← Back to timeline
         </a>
@@ -248,39 +270,92 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
         </div>
       )}
 
-      <section className={`verdict-hero ${tone}`}>
-        <div className="verdict-kicker">
-          Verdict{incident.phase === "open" ? " · still open" : ""}
-          {verdict?.status ? ` · ${verdict.status}` : ""}
-        </div>
-        <p className="verdict-sentence">{verdict?.verdict || "No verdict was recorded for this incident."}</p>
-        <div className="verdict-meta">
-          {verdict?.broken_layer && (
-            <span>
-              Broken layer: <strong style={{ color: "var(--text)", textTransform: "capitalize" }}>{verdict.broken_layer}</strong>
-            </span>
+      <section className="signal preserved">
+        <div className={`verdict-hero ${tone}`}>
+          <div className="verdict-kicker">
+            Verdict{incident.phase === "open" ? " · still open" : ""}
+            {verdict?.status ? ` · ${verdict.status}` : ""}
+          </div>
+          <p className="verdict-sentence">{verdict?.verdict || "No verdict was recorded for this incident."}</p>
+          <div className="verdict-meta">
+            {verdict?.broken_layer && (
+              <span>
+                Broken layer:{" "}
+                <strong style={{ color: "var(--text)", textTransform: "capitalize" }}>{verdict.broken_layer}</strong>
+              </span>
+            )}
+            {verdict?.confidence && (
+              <span>
+                Confidence: <strong style={{ color: "var(--text)" }}>{verdict.confidence}</strong>
+              </span>
+            )}
+            <IncidentBadge tone={tone}>{incident.kind === "degradation" ? "degradation" : "outage"}</IncidentBadge>
+            {incident.drops > 1 && <span>{incident.drops} drops in this incident</span>}
+          </div>
+          {(incident.coverage_gap || verdict?.coverage_gap) && (
+            <div className="notice" style={{ marginTop: 14, marginBottom: 0 }}>
+              A coverage gap overlaps this incident: LastGasp was not watching for part of the window, so the verdict
+              may be incomplete.
+              {verdict?.reason ? ` ${verdict.reason}` : ""}
+            </div>
           )}
-          {verdict?.confidence && (
-            <span>
-              Confidence: <strong style={{ color: "var(--text)" }}>{verdict.confidence}</strong>
-            </span>
+          {verdict?.next_step && (
+            <div className="action">
+              <b>Next step</b>
+              {verdict.next_step}
+            </div>
           )}
-          <IncidentBadge tone={tone}>{incident.kind === "degradation" ? "degradation" : "outage"}</IncidentBadge>
-          {incident.drops > 1 && <span>{incident.drops} drops in this incident</span>}
         </div>
-        {(incident.coverage_gap || verdict?.coverage_gap) && (
-          <div className="notice" style={{ marginTop: 14, marginBottom: 0 }}>
-            A coverage gap overlaps this incident: LastGasp was not watching for part of the window, so the verdict may be incomplete.
-            {verdict?.reason ? ` ${verdict.reason}` : ""}
+        <Medusa active={!!view} frozen states={LAYER_ORDER.map((name) => stateByLayer.get(name)?.state || "unknown")} />
+      </section>
+
+      <section className="card" style={{ marginTop: 18 }}>
+        <h2>
+          Replay · layers at {fmtTime(atLabel)}
+          {scrubbing ? " (loading…)" : ""}
+        </h2>
+        <div className="ladder-mini">
+          {LAYER_ORDER.map((layer) => {
+            const st = stateByLayer.get(layer);
+            const cls = stateClass(st?.state || "unknown");
+            return (
+              <div className={`mini ${cls}`} key={layer} title={st?.detail || ""}>
+                <div className="mini-name">{layer}</div>
+                <div className="mini-state">{stateLabel(st?.state || "unknown")}</div>
+              </div>
+            );
+          })}
+        </div>
+        {scrubBounds && steps.length > 0 && (
+          <div className="scrub" style={{ marginTop: 16 }}>
+            <input
+              type="range"
+              min={scrubBounds.from}
+              max={scrubBounds.to}
+              step={Math.max(1, Math.round((scrubBounds.to - scrubBounds.from) / 1000))}
+              value={requested ?? Date.parse(atLabel)}
+              key={`${id}:${scrubBounds.from}:${scrubBounds.to}`}
+              disabled={scrubbing && requested === null}
+              aria-label="Scrub replay time"
+              onChange={(e) => {
+                const at = new Date(Number(e.target.value));
+                void scrubTo(at.toISOString());
+              }}
+            />
+            <div className="scrub-meta">
+              <span>{fmtTime(new Date(scrubBounds.from).toISOString())}</span>
+              <span>{scrubbing ? "loading…" : "drag to scrub through the evidence"}</span>
+              <span>{fmtTime(new Date(scrubBounds.to).toISOString())}</span>
+            </div>
           </div>
         )}
       </section>
 
-      <div className="grid-2">
+      <div className="grid-2" style={{ marginTop: 18 }}>
         <section className="card">
           <h2>Why</h2>
           {verdict?.evidence && verdict.evidence.length > 0 ? (
-            <div className="evidence-list">
+            <div className="evidence-list" tabIndex={0}>
               {verdict.evidence.map((ev, i) => (
                 <div className="ev-item" key={i}>
                   <div className="ev-head">
@@ -311,11 +386,6 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
               </div>
             ) : (
               <div className="muted small">No layer was ruled out by the recorded evidence.</div>
-            )}
-            {verdict?.next_step && (
-              <div className="next-step">
-                <strong>Next step:</strong> {verdict.next_step}
-              </div>
             )}
           </section>
 
@@ -348,54 +418,24 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
         </div>
       </div>
 
-      <section className="card" style={{ marginTop: 18 }}>
-        <h2>Replay · layers at {fmtTime(atLabel)}{scrubbing ? " (loading…)" : ""}</h2>
-        <div className="ladder-mini">
-          {LAYER_ORDER.map((layer) => {
-            const st = stateByLayer.get(layer);
-            const cls = stateClass(st?.state || "unknown");
-            return (
-              <div className={`mini ${cls}`} key={layer} title={st?.detail || ""}>
-                <div className="mini-name">{layer}</div>
-                <div className="mini-state">{stateLabel(st?.state || "unknown")}</div>
-              </div>
-            );
-          })}
-        </div>
-        {scrubBounds && steps.length > 0 && (
-          <div className="scrub" style={{ marginTop: 16 }}>
-            <input
-              type="range"
-              min={scrubBounds.from}
-              max={scrubBounds.to}
-              step={1000}
-              defaultValue={new Date(statesAt || endRow || incident.started_at).getTime()}
-              key={`${id}:${scrubBounds.from}:${scrubBounds.to}`}
-              disabled={scrubbing}
-              aria-label="Scrub replay time"
-              onChange={(e) => {
-                const at = new Date(Number(e.target.value));
-                void scrubTo(at.toISOString());
-              }}
-            />
-            <div className="scrub-meta">
-              <span>{fmtTime(new Date(scrubBounds.from).toISOString())}</span>
-              <span>{scrubbing ? "loading…" : "drag to scrub through the evidence"}</span>
-              <span>{fmtTime(new Date(scrubBounds.to).toISOString())}</span>
-            </div>
-          </div>
-        )}
-      </section>
-
       <div className="grid-2" style={{ marginTop: 18 }}>
         <section className="card">
           <h2>Evidence timeline · {steps.length} steps</h2>
           {steps.length === 0 ? (
             <div className="empty">No events were recorded for this incident.</div>
           ) : (
-            <div className="steps">
+            <div className="steps" tabIndex={0}>
               {steps.map((s, i) => (
-                <div className="step" key={i}>
+                <div
+                  className="step"
+                  key={i}
+                  aria-current={
+                    Date.parse(s.at) <= Date.parse(atLabel) &&
+                    (!steps[i + 1] || Date.parse(steps[i + 1].at) > Date.parse(atLabel))
+                      ? "step"
+                      : undefined
+                  }
+                >
                   <span className="step-at">{fmtClock(s.at)}</span>
                   <span className="step-layer">{s.layer}</span>
                   <span className="step-kind">{s.kind}</span>
@@ -418,12 +458,16 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
                   const pts = s.points;
                   const failed = pts.reduce((n, p) => n + (p.total - p.ok), 0);
                   const total = pts.reduce((n, p) => n + p.total, 0);
-                  const best = pts.reduce((m, p) => (p.ok > 0 && (m === null || p.median_ms < m) ? p.median_ms : m), null as number | null);
+                  const best = pts.reduce(
+                    (m, p) => (p.ok > 0 && (m === null || p.median_ms < m) ? p.median_ms : m),
+                    null as number | null,
+                  );
                   return (
                     <LatencyChart
                       key={`${c.layer}:${s.role}:${s.target}:${s.proto}`}
                       title={`${c.layer} · ${s.role}`}
                       subtitle={`${s.target || "—"} · ${s.proto} · ${fmtMs(best)} median best · ${failed}/${total} lost`}
+                      selected={Date.parse(atLabel)}
                       series={s}
                     />
                   );
@@ -436,15 +480,20 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
 
       <section className="card" style={{ marginTop: 18 }}>
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-          <h2 style={{ margin: 0 }}>Packets · {packets.length}{view?.packets_truncated ? "+" : ""}</h2>
+          <h2 style={{ margin: 0 }}>
+            Packets · {packets.length}
+            {view?.packets_truncated ? "+" : ""}
+          </h2>
           <div className="row">
             {view && !view.has_capture && <span className="chip unknown">no capture</span>}
             {view && view.has_capture && !allPackets && (
-              <button className="btn small" onClick={() => void showAllPackets()}>
+              <button className="btn small" disabled={scrubbing} onClick={() => void showAllPackets()}>
                 Show all captured packets
               </button>
             )}
-            {allPackets && <span className="chip ok">all captured packets</span>}
+            {allPackets && (
+              <span className="chip ok">{view?.packets_truncated ? "API limit reached" : "all captured packets"}</span>
+            )}
           </div>
         </div>
         {view?.notes && view.notes.length > 0 && (
@@ -455,14 +504,18 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
           </ul>
         )}
         {view && !view.has_capture ? (
-          <div className="empty">
-            No packets were captured for this incident. The verdict is still backed by the probe samples and the timeline above.
-          </div>
+          <div className="empty">Capture unavailable. Check the evidence notes above.</div>
         ) : (
-          <PacketList packets={packets} truncated={view?.packets_truncated} />
+          <PacketList
+            key={atLabel + String(allPackets)}
+            selected={Date.parse(atLabel)}
+            packets={packets}
+            truncated={view?.packets_truncated}
+          />
         )}
         <p className="muted small" style={{ marginBottom: 0 }}>
-          Packets are shown as one-line summaries here; the bundle contains the full pcapng file, which opens in Wireshark.
+          Packets are shown as one-line summaries here; the bundle contains the full pcapng file, which opens in
+          Wireshark.
         </p>
       </section>
 
@@ -470,8 +523,9 @@ export default function IncidentScreen({ id, onUnauthorized }: Props) {
         <h2>Share this incident</h2>
         <ExportButtons incidentID={incident.id} />
         <p className="muted small" style={{ marginBottom: 0 }}>
-          The bundle is a single <code>.gasp</code> file with the verdict, the timeline, the packets and a self-contained report. It opens offline with{" "}
-          <code>lastgasp open &lt;file&gt;</code>. Use the redacted bundle before sharing on a public issue: addresses, names and DNS queries become consistent pseudonyms.
+          The bundle is a single <code>.gasp</code> file with the verdict, the timeline, the packets and a
+          self-contained report. It opens offline with <code>lastgasp open &lt;file&gt;</code>. Use the redacted bundle
+          before sharing on a public issue: addresses, names and DNS queries become consistent pseudonyms.
         </p>
       </section>
     </div>

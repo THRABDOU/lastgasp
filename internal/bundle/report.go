@@ -192,14 +192,14 @@ var reportTemplate = template.Must(template.New("report").Funcs(template.FuncMap
 <title>{{ .Title }}</title>
 <style>
   :root {
-    --bg: #10151c; --panel: #171e27; --line: #263140; --text: #e6edf5;
-    --muted: #94a3b8; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --unknown: #8b949e;
-    --accent: #58a6ff;
+    --bg: #06030c; --panel: #10091d; --line: #362044; --text: #f1e9ff;
+    --muted: #bca9ce; --ok: #4cde9a; --warn: #e8bd65; --bad: #ff426c; --unknown: #91849f;
+    --accent: #d580ff;
   }
-  @media (prefers-color-scheme: light) {
+  @media print, (prefers-color-scheme: light) {
     :root {
       --bg: #f6f8fa; --panel: #ffffff; --line: #d0d7de; --text: #1f2328;
-      --muted: #57606a; --accent: #0969da;
+      --muted: #57606a; --accent: #672790; --ok:#12603e; --bad:#a31639; --warn:#764900; --unknown:#564b63;
     }
   }
   * { box-sizing: border-box; }
@@ -235,11 +235,25 @@ var reportTemplate = template.Must(template.New("report").Funcs(template.FuncMap
   .note { color: var(--muted); font-size: .85rem; }
   footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .8rem; }
   a { color: var(--accent); }
+  main { overflow-wrap:anywhere; }
+  .sentence { font-size:1.3rem; font-weight:550; }
+  @media print {
+    body {font-size:11pt; padding:0}
+    tr, .verdict, .cell {break-inside:avoid}
+    h2 {break-after:avoid}
+    table {table-layout:fixed}
+    td.time {white-space:normal}
+  }
+  @media(max-width:640px) {
+    table {display:block;overflow:auto}
+    td.time {white-space:normal}
+  }
 </style>
 </head>
 <body>
 <main>
 <header>
+  <div class="mono" style="color:var(--accent)">LASTGASP / ABYSSAL</div>
   <h1>LastGasp incident</h1>
   <div class="sub mono">{{ .Incident.ID }} &middot; {{ .Incident.Layer }} &middot; {{ .Incident.Phase }} &middot; started {{ rfc .Incident.StartedAt }}</div>
 </header>

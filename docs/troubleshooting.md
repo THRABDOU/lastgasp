@@ -6,7 +6,7 @@ Problems people actually hit, and what to do about each.
 
 The web UI and the JSON routes `/v1/timeline`, `/v1/stream`,
 `/v1/incidents/<id>/replay` and `/v1/incidents/<id>/bundle` require a token.
-`lastgasp serve` prints the ready URL, token included, once at startup:
+`lastgasp serve` prints the ready URL, token included, once at startup on an interactive terminal. Redirected logs show the base URL and token file location. For a service, append `?token=` and the contents of that file to the local URL in your browser.
 
 ```
 lastgasp serve v1.0.0: api http://127.0.0.1:8787, ui http://127.0.0.1:8787/?token=…, db /var/lib/lastgasp/lastgasp.db
@@ -17,8 +17,7 @@ token stored in /var/lib/lastgasp/lastgasp.db.token (mode 0600)
   For the systemd service the database is `/var/lib/lastgasp/lastgasp.db`, so
   the token is `/var/lib/lastgasp/lastgasp.db.token`.
 - **What does the UI do with it?** If you open `/?token=…` it remembers the token
-  in the browser's local storage for this origin and appends it to API and SSE
-  calls. If a screen shows a "paste your token" form, paste the hex token from
+  in the browser's local storage for this origin and uses a bearer header for requests and exports. EventSource uses the token in the SSE query string. If a screen shows a "paste your token" form, paste the hex token from
   the file.
 - **Fixed token:** `lastgasp serve --ui-token <value>` or `--ui-token` in the
   unit. The effective token is always written to `<db>.token` so a reload still

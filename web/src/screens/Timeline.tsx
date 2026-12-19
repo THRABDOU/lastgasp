@@ -36,16 +36,16 @@ const RANGES: { label: string; hours: number }[] = [
 ];
 
 const BAND_COLORS: Record<BandKind, string> = {
-  ok: "rgba(95, 184, 120, 0.62)",
-  degraded: "rgba(217, 164, 65, 0.72)",
-  broken: "rgba(224, 108, 117, 0.78)",
-  unknown: "rgba(93, 106, 124, 0.34)",
+  ok: "rgba(76, 222, 154, 0.62)",
+  degraded: "rgba(232, 189, 101, 0.72)",
+  broken: "rgba(255, 66, 108, 0.78)",
+  unknown: "rgba(145, 132, 159, 0.34)",
 };
 
 // layerBands turns one layer's bucketed points into coloured spans across the
 // window. Samples of a layer are aggregated per bucket; a bucket is healthy
 // when nothing failed, degraded when some probes failed, broken when all did.
-function layerBands(layer: TimelineLayer, startMs: number, endMs: number): Band[] {
+export function layerBands(layer: TimelineLayer, startMs: number, endMs: number): Band[] {
   const span = Math.max(1, endMs - startMs);
   const buckets = new Map<number, { ok: number; total: number; bucketS: number; bucketMs: number }>();
   for (const s of layer.series) {
@@ -67,11 +67,11 @@ function layerBands(layer: TimelineLayer, startMs: number, endMs: number): Band[
     const to = Math.min(endMs, t + b.bucketMs);
     if (to <= from) continue;
     const loss = b.total > 0 ? (b.total - b.ok) / b.total : 0;
-    const kind: BandKind = loss === 0 ? "ok" : loss < 0.999 ? "degraded" : "broken";
+    const kind: BandKind = !b.total ? "unknown" : loss === 0 ? "ok" : b.ok > 0 ? "degraded" : "broken";
     const prev = raw[raw.length - 1];
     if (prev && prev.kind === kind && Math.abs(prev.to - from) < 1) {
       prev.to = to;
-      prev.loss += loss;
+      prev.loss = (prev.loss * prev.total + loss * b.total) / (prev.total + b.total);
       prev.total += b.total;
     } else {
       raw.push({ kind, from, to, loss, total: b.total });
@@ -80,7 +80,7 @@ function layerBands(layer: TimelineLayer, startMs: number, endMs: number): Band[
   return raw.map((r) => ({
     kind: r.kind,
     left: ((r.from - startMs) / span) * 100,
-    width: Math.max(0.25, ((r.to - r.from) / span) * 100),
+    width: ((r.to - r.from) / span) * 100,
     detail: `${Math.round(r.loss * 100)}% loss over ${fmtClock(new Date(r.from).toISOString())}`,
   }));
 }
@@ -97,7 +97,11 @@ function gapsFor(tl: Timeline, startMs: number, endMs: number) {
   const span = Math.max(1, endMs - startMs);
   const clamp = (t: number) => Math.max(startMs, Math.min(endMs, t));
   const rows = tl.coverage
-    .map((c) => ({ ...c, from: new Date(c.started_at).getTime(), to: c.ended_at ? new Date(c.ended_at).getTime() : endMs }))
+    .map((c) => ({
+      ...c,
+      from: new Date(c.started_at).getTime(),
+      to: c.ended_at ? new Date(c.ended_at).getTime() : endMs,
+    }))
     .filter((c) => c.to > startMs && c.from < endMs)
     .sort((a, b) => a.from - b.from);
   const gaps: { from: number; to: number; label: string; explicit: boolean }[] = [];
@@ -105,7 +109,7 @@ function gapsFor(tl: Timeline, startMs: number, endMs: number) {
   const add = (from: number, to: number, label: string, explicit: boolean) => {
     from = clamp(from);
     to = clamp(to);
-    if (to - from < 250) return;
+    if (to <= from) return;
     gaps.push({ from, to, label, explicit });
   };
   for (const c of rows) {
@@ -119,7 +123,7 @@ function gapsFor(tl: Timeline, startMs: number, endMs: number) {
   return gaps.map((g) => ({
     ...g,
     left: ((g.from - startMs) / span) * 100,
-    width: Math.max(0.2, ((g.to - g.from) / span) * 100),
+    width: ((g.to - g.from) / span) * 100,
   }));
 }
 
@@ -136,7 +140,7 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [tip, setTip] = useState<TooltipState | null>(null);
-  const [until, setUntil] = useState<Date>(() => new Date());
+  const [cursor, setCursor] = useState(50);
   const reqSeq = useRef(0);
 
   const load = useCallback(
@@ -164,8 +168,7 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
   );
 
   useEffect(() => {
-    setUntil(new Date());
-    void load(hours, until);
+    void load(hours, new Date());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hours, load]);
 
@@ -176,17 +179,24 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
     for (const l of tl?.layers || []) m.set(l.layer, l);
     return m;
   }, [tl]);
+  const tracks = useMemo(
+    () => new Map([...byLayer].map(([name, layer]) => [name, layerBands(layer, startMs, endMs)])),
+    [byLayer, startMs, endMs],
+  );
   const gaps = useMemo(() => (tl ? gapsFor(tl, startMs, endMs) : []), [tl, startMs, endMs]);
   const incidents = tl?.incidents || [];
 
   const tickLabels = useMemo(() => {
     if (!tl) return [] as string[];
-    const n = 5;
+    const n = 4;
     const out: string[] = [];
     for (let i = 0; i <= n; i++) {
       const t = startMs + ((endMs - startMs) * i) / n;
       const d = new Date(t);
-      const label = hours > 48 ? `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      const label =
+        hours > 48
+          ? `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`
+          : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
       out.push(label);
     }
     return out;
@@ -194,7 +204,7 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
 
   const refresh = () => {
     const now = new Date();
-    setUntil(now);
+
     void load(hours, now);
   };
 
@@ -206,9 +216,11 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
           <p>
             {tl ? (
               <>
-                {fmtTime(tl.since)} → {fmtTime(tl.until)}
+                Local time · {fmtTime(tl.since)} → {fmtTime(tl.until)}
                 {" · "}
-                {tl.layers.some((l) => l.series.some((s) => s.points.length > 0)) ? `bucket ${tl.layers.flatMap((l) => l.series).find((s) => s.points.length > 0)?.bucket_s ?? "—"} s` : "no samples"}
+                {tl.layers.some((l) => l.series.some((s) => s.points.length > 0))
+                  ? `bucket ${tl.layers.flatMap((l) => l.series).find((s) => s.points.length > 0)?.bucket_s ?? "—"} s`
+                  : "no samples"}
               </>
             ) : (
               "Loading…"
@@ -218,7 +230,12 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
         <div className="row">
           <div className="seg" role="group" aria-label="Time range">
             {RANGES.map((r) => (
-              <button key={r.hours} className={hours === r.hours ? "on" : ""} onClick={() => setHours(r.hours)}>
+              <button
+                aria-pressed={hours === r.hours}
+                key={r.hours}
+                className={hours === r.hours ? "on" : ""}
+                onClick={() => setHours(r.hours)}
+              >
                 {r.label}
               </button>
             ))}
@@ -246,7 +263,9 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
         <>
           <section className="card">
             <h2>Network ladder over time</h2>
-            {(!tl.layers || tl.layers.length === 0) && tl.coverage.length === 0 && gaps.length === 0 && <div className="empty">No samples were recorded in this window.</div>}
+            {(!tl.layers || tl.layers.length === 0) && tl.coverage.length === 0 && gaps.length === 0 && (
+              <div className="empty">No samples were recorded in this window.</div>
+            )}
             <div className="tl-wrap" onMouseLeave={() => setTip(null)}>
               <div className="tl-axis">
                 <span />
@@ -258,7 +277,7 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
               </div>
               {LAYERS.map((name) => {
                 const layer = byLayer.get(name);
-                const bands = layer ? layerBands(layer, startMs, endMs) : [];
+                const bands = tracks.get(name) ?? [];
                 const layerIncidents = incidents
                   .map((inc) => ({ inc, span: incidentSpan(inc, endMs) }))
                   .filter(({ span }) => span.to >= startMs && span.from <= endMs);
@@ -274,21 +293,28 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
                       onMouseMove={(e) => {
                         const rect = e.currentTarget.getBoundingClientRect();
                         const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        setCursor(ratio * 100);
                         const at = startMs + ratio * span;
                         const iso = new Date(at).toISOString();
                         const band = bands.find((b) => ratio * 100 >= b.left && ratio * 100 <= b.left + b.width);
                         const gap = gaps.find((g) => ratio * 100 >= g.left && ratio * 100 <= g.left + g.width);
                         const lines: string[] = [];
-                        lines.push(band ? band.detail : "no probe data at this moment");
+                        if (!gap) lines.push(band ? band.detail : "no probe data at this moment");
                         if (gap) lines.push(`not watching: ${gap.label}`);
                         for (const { inc, span: sp } of layerIncidents) {
-                          if (at >= sp.from && at <= sp.to) {
+                          if (inc.layer === name && at >= sp.from && at <= sp.to) {
                             lines.push(`${inc.verdict?.status || inc.kind} · ${inc.verdict?.verdict || inc.layer}`);
                           }
                         }
-                        setTip({ x: e.clientX + 14, y: e.clientY + 14, title: `${name} · ${fmtTime(iso)}`, lines });
+                        setTip({
+                          x: Math.max(4, Math.min(innerWidth - 290, e.clientX + 14)),
+                          y: Math.max(4, Math.min(innerHeight - 175, e.clientY + 14)),
+                          title: `${name} · ${fmtTime(iso)}`,
+                          lines,
+                        });
                       }}
                     >
+                      <i className="cursor" style={{ left: cursor + "%" }} />
                       {/* base unknown */}
                       <div className="tl-band" style={{ left: "0%", width: "100%", background: BAND_COLORS.unknown }} />
                       {bands.map((b, i) => (
@@ -303,16 +329,20 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
                         .filter(({ inc }) => inc.layer === name)
                         .map(({ inc, span: sp }) => {
                           const left = ((Math.max(startMs, sp.from) - startMs) / span) * 100;
-                          const width = Math.max(0.4, ((Math.min(endMs, sp.to) - Math.max(startMs, sp.from)) / span) * 100);
+                          const width = Math.max(
+                            0.4,
+                            ((Math.min(endMs, sp.to) - Math.max(startMs, sp.from)) / span) * 100,
+                          );
                           const tone = incidentTone(inc);
                           return (
-                            <div
+                            <button
+                              aria-label={"Open " + inc.id}
                               key={inc.id}
                               className="tl-band"
                               style={{
                                 left: `${left}%`,
                                 width: `${width}%`,
-                                background: tone === "warn" ? "rgba(217, 164, 65, 0.3)" : "rgba(224, 108, 117, 0.3)",
+                                background: tone === "warn" ? "rgba(232, 189, 101, 0.3)" : "rgba(255, 66, 108, 0.3)",
                                 borderLeft: `2px solid ${tone === "warn" ? "var(--warn)" : "var(--bad)"}`,
                                 zIndex: 2,
                                 cursor: "pointer",
@@ -326,7 +356,12 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
                         })}
                       {/* not-watching gaps, above the bands */}
                       {gaps.map((g, i) => (
-                        <div key={i} className="tl-gap" style={{ left: `${g.left}%`, width: `${g.width}%`, zIndex: 4 }} title={g.label}>
+                        <div
+                          key={i}
+                          className="tl-gap"
+                          style={{ left: `${g.left}%`, width: `${g.width}%`, zIndex: 4 }}
+                          title={g.label}
+                        >
                           <span className="tl-gap-label">{g.explicit ? "not watching" : "no coverage"}</span>
                         </div>
                       ))}
@@ -335,6 +370,27 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
                 );
               })}
             </div>
+            <div className="tl-axis">
+              <span>Inspect</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="0.01"
+                aria-label="Inspect timeline"
+                value={cursor}
+                onChange={(e) => setCursor(+e.target.value)}
+              />
+            </div>
+            <output className="inspection">
+              {fmtTime(new Date(startMs + ((endMs - startMs) * cursor) / 100).toISOString())} ·{" "}
+              {gaps.some((g) => cursor >= g.left && cursor < g.left + g.width)
+                ? "No coverage"
+                : LAYERS.map((name) => {
+                    const band = tracks.get(name)?.find((b) => cursor >= b.left && cursor < b.left + b.width);
+                    return name + " " + (band?.kind ?? "unknown");
+                  }).join(" · ")}
+            </output>
             <div className="tl-legend">
               <span>
                 <span className="swatch" style={{ background: BAND_COLORS.ok }} /> healthy
@@ -358,7 +414,8 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
             <section className="card">
               <h2>Not watching</h2>
               <p className="muted small" style={{ marginTop: 0 }}>
-                These stretches have no evidence either way. An incident that overlaps one is marked as possibly incomplete.
+                These stretches have no evidence either way. An incident that overlaps one is marked as possibly
+                incomplete.
               </p>
               <ul style={{ margin: 0, paddingLeft: 18 }}>
                 {tl.coverage_gap.map((g, i) => (
@@ -394,7 +451,9 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
               <div className="inc-list">
                 {incidents.map((inc) => {
                   const endRow = inc.ended_at || inc.closed_at;
-                  const durS = endRow ? (new Date(endRow).getTime() - new Date(inc.started_at).getTime()) / 1000 : inc.verdict?.duration_s;
+                  const durS = endRow
+                    ? (new Date(endRow).getTime() - new Date(inc.started_at).getTime()) / 1000
+                    : inc.verdict?.duration_s;
                   return (
                     <a key={inc.id} className="inc-row" href={`#/incident/${encodeURIComponent(inc.id)}`}>
                       <span className="inc-when">{fmtClock(inc.started_at)}</span>

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -73,7 +74,7 @@ func newServeCmd() *cobra.Command {
 			"run when --app-target is given).\n\n" +
 			"In a release build the same address also serves the embedded web UI, with\n" +
 			"the timeline, incident replay and bundle export. The UI needs a token:\n" +
-			"it is printed once at startup as http://<addr>/?token=<token>, kept in\n" +
+			"it is printed once on an interactive terminal at startup and kept in\n" +
 			"<db>.token (mode 0600) and can be fixed with --ui-token. Pass --no-ui to\n" +
 			"serve the JSON API only.",
 		Args: cobra.NoArgs,
@@ -182,7 +183,10 @@ func newServeCmd() *cobra.Command {
 					Export:         export,
 					StreamInterval: 2 * time.Second,
 				})
-				uiURL = fmt.Sprintf("http://%s/?token=%s", ln.Addr(), token)
+				uiURL = fmt.Sprintf("http://%s/", ln.Addr())
+				if isTerminal(cmd.ErrOrStderr()) {
+					uiURL += "?token=" + url.QueryEscape(token)
+				}
 			}
 
 			srv := &http.Server{
@@ -197,7 +201,7 @@ func newServeCmd() *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "lastgasp serve %s: api http://%s, db %s\n", version.Version, ln.Addr(), d.DBPath())
 			} else {
 				fmt.Fprintf(cmd.ErrOrStderr(), "lastgasp serve %s: api http://%s, ui %s, db %s\n", version.Version, ln.Addr(), uiURL, d.DBPath())
-				if generated {
+				if generated || !isTerminal(cmd.ErrOrStderr()) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "lastgasp: the UI token is also stored in %s (mode 0600)\n", uiTokenPath(d.DBPath()))
 				}
 			}

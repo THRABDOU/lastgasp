@@ -1,325 +1,225 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  UnauthorizedError,
   fmtDuration,
   fmtTime,
-  getIncident,
   getIncidents,
   getNetworks,
-  getStatus,
+  UnauthorizedError,
+  type Status,
   type Coverage,
   type Incident,
   type Network,
-  type Status,
 } from "../api";
-import { openStatusStream } from "../sse";
-import CoverageBar from "../components/CoverageBar";
-import IncidentBadge, { incidentTone, IncidentRow } from "../components/IncidentBadge";
+import Medusa from "../components/Medusa";
 import LayerLadder, { buildRungs } from "../components/LayerLadder";
+import CoverageBar from "../components/CoverageBar";
+import { IncidentRow } from "../components/IncidentBadge";
 
 interface Props {
+  status: Status | null;
+  watching: boolean;
+  reconnect: () => void;
   onUnauthorized: () => void;
   navigate: (hash: string) => void;
 }
 
-export default function Now({ onUnauthorized, navigate }: Props) {
-  const [status, setStatus] = useState<Status | null>(null);
-  const [latest, setLatest] = useState<Incident | null>(null);
+export default function Now({ status, watching, reconnect, onUnauthorized, navigate }: Props) {
   const [recent, setRecent] = useState<Incident[]>([]);
-  const [coverage, setCoverage] = useState<Coverage[]>([]);
   const [networks, setNetworks] = useState<Network[]>([]);
-  const [live, setLive] = useState(false);
-  const [streamNote, setStreamNote] = useState("");
+  const [coverage, setCoverage] = useState<Coverage[]>([]);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const lastIncidentID = useRef("");
-
-  const refreshIncident = useCallback(
-    async (id: string) => {
-      if (!id) {
-        setLatest(null);
-        return;
-      }
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const refresh = async () => {
       try {
-        const env = await getIncident(id);
-        setLatest(env.incident);
+        const since = new Date(Date.now() - 86400000).toISOString();
+        const [incs, nets, res] = await Promise.all([
+          getIncidents(12, ctrl.signal),
+          getNetworks(1, ctrl.signal),
+          fetch("/v1/coverage?since=" + encodeURIComponent(since), { signal: ctrl.signal, cache: "no-store" }),
+        ]);
+        if (!res.ok) throw new Error("Coverage unavailable");
+        const body = await res.json();
+        if (ctrl.signal.aborted) return;
+        setCoverage(body.coverage ?? []);
+        setRecent(incs.incidents ?? []);
+        setNetworks(nets.networks ?? []);
+        setError("");
       } catch (err) {
+        if (ctrl.signal.aborted) return;
         if (err instanceof UnauthorizedError) onUnauthorized();
-        // a missing incident is not fatal for the Now screen
+        else setError(String(err));
       }
-    },
-    [onUnauthorized],
-  );
+    };
+    void refresh();
+    const timer = setInterval(refresh, 15000);
+    return () => {
+      ctrl.abort();
+      clearInterval(timer);
+    };
+  }, [status?.incidents?.latest_id, status?.incidents?.open, status?.incidents?.latest_phase, retry, onUnauthorized]);
 
-  const load = useCallback(async () => {
-    try {
-      const [st, incs, nets] = await Promise.all([getStatus(), getIncidents(12), getNetworks(1)]);
-      setStatus(st);
-      setRecent(incs.incidents || []);
-      setNetworks(nets.networks || []);
-      setError("");
-      const latestID = st.incidents?.latest_id || incs.incidents?.[0]?.id || "";
-      lastIncidentID.current = latestID;
-      if (latestID) {
-        const inList = incs.incidents?.find((i) => i.id === latestID);
-        if (inList) setLatest(inList);
-        void refreshIncident(latestID);
-      } else {
-        setLatest(null);
-      }
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        onUnauthorized();
-        return;
-      }
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [onUnauthorized, refreshIncident]);
-
-  useEffect(() => {
-    void load();
-    const t = window.setInterval(() => void load(), 15000);
-    return () => window.clearInterval(t);
-  }, [load]);
-
-  // Coverage strip for the last 24h, refreshed with the status.
-  const loadCoverage = useCallback(async () => {
-    try {
-      const until = new Date();
-      const since = new Date(until.getTime() - 24 * 3600 * 1000);
-      const res = await fetch(`/v1/coverage?since=${encodeURIComponent(since.toISOString())}`, { cache: "no-store" });
-      if (res.status === 401) return;
-      if (res.ok) {
-        const body = (await res.json()) as { coverage?: Coverage[] };
-        setCoverage(body.coverage || []);
-      }
-    } catch {
-      // the strip is informational; ignore transient failures
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadCoverage();
-  }, [loadCoverage, status?.at]);
-
-  // Live updates over SSE.
-  useEffect(() => {
-    const stream = openStatusStream(
-      (ev) => {
-        setLive(true);
-        setStreamNote("");
-        setStatus(ev.status);
-        const id = ev.latest_incident_id || ev.status.incidents?.latest_id || "";
-        if (id && id !== lastIncidentID.current) {
-          lastIncidentID.current = id;
-          void refreshIncident(id);
-          void getIncidents(12).then((r) => setRecent(r.incidents || [])).catch(() => undefined);
-        } else if (id && !latest) {
-          void refreshIncident(id);
-        }
-      },
-      (err) => {
-        setLive(false);
-        if (err instanceof Error) setStreamNote(err.message);
-      },
-    );
-    return () => stream.close();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshIncident]);
-
-  const rungs = useMemo(() => buildRungs(latest?.verdict ?? null, status?.probes), [latest, status]);
-
-  if (loading && !status) return <div className="loading">Loading the current state…</div>;
-  if (error && !status) {
+  if (!status)
     return (
-      <div className="error-box">
-        Could not read the LastGasp API: {error}
-        <div style={{ marginTop: 10 }}>
-          <button className="btn small" onClick={() => void load()}>
-            Retry
-          </button>
-        </div>
+      <div className="notice">
+        Waiting for recorder data. Network status unknown.{" "}
+        <button className="btn" onClick={reconnect}>
+          Reconnect
+        </button>
       </div>
     );
-  }
-  if (!status) return <div className="empty">No status available.</div>;
-
-  const openIncident = latest?.phase === "open" ? latest : null;
-  const heroTone = openIncident ? incidentTone(openIncident) : "ok";
-  const heroKicker = openIncident ? `Open incident · ${openIncident.layer} · started ${fmtTime(openIncident.started_at)}` : "Now";
-  const heroSentence = openIncident
-    ? openIncident.verdict?.verdict || `${openIncident.layer} is ${openIncident.kind === "degradation" ? "degraded" : "broken"}.`
-    : "Everything looks healthy.";
-  const lastEnded = latest && latest.phase !== "open" ? (latest.ended_at || latest.closed_at) : undefined;
-  const lastVerdict = latest && latest.phase !== "open" ? latest.verdict : null;
-
-  const until = status.at || new Date().toISOString();
-  const since = new Date(new Date(until).getTime() - 24 * 3600 * 1000).toISOString();
-
+  const open =
+    watching && status.incidents?.open && !error
+      ? recent.find(
+          (i) =>
+            i.phase === "open" && (i.id === status.incidents?.latest_id || status.incidents?.latest_phase !== "open"),
+        )
+      : undefined;
+  const verdict = open?.verdict;
+  const rungs = buildRungs(verdict, watching ? status.probes : undefined);
+  const suspect = rungs.some((r) => r.state === "suspect");
+  const title = !watching
+    ? "Network status unknown"
+    : open
+      ? verdict?.coverage_gap || verdict?.status === "unknown"
+        ? "Cause unknown"
+        : open.layer + " " + (open.kind === "degradation" ? "degradation" : "outage")
+      : status.incidents?.open
+        ? "Incident detected"
+        : rungs.every((r) => r.state === "unknown")
+          ? "Network status unknown"
+          : suspect
+            ? "Probe failure observed"
+            : "No confirmed outage";
+  const until = status.at;
+  const since = new Date(Date.parse(until) - 86400000).toISOString();
   return (
-    <div>
-      {!status.daemon_running && (
-        <div className="notice">
-          The daemon is not running right now. This is the last recorded state from the database
-          {status.db_path ? ` (${status.db_path})` : ""}; live updates resume when the daemon starts.
-        </div>
-      )}
+    <>
       {error && (
-        <div className="error-box">
-          Refreshing failed: {error}{" "}
-          <button className="btn small" onClick={() => void load()}>
+        <div className="error-box" role="alert">
+          {error}{" "}
+          <button className="btn" onClick={() => setRetry(retry + 1)}>
             Retry
           </button>
         </div>
       )}
-
-      <section className={`verdict-hero ${heroTone}`}>
-        <div className="verdict-kicker">{heroKicker}</div>
-        <p className="verdict-sentence">{heroSentence}</p>
-        <div className="verdict-meta">
-          {openIncident ? (
-            <>
-              {openIncident.verdict?.confidence && <span>Confidence: {openIncident.verdict.confidence}</span>}
-              {openIncident.verdict?.duration_s !== undefined && <span>Duration: {fmtDuration(openIncident.verdict.duration_s)}</span>}
-              <a className="btn small" href={`#/incident/${encodeURIComponent(openIncident.id)}`}>
-                Open incident →
-              </a>
-            </>
-          ) : (
-            <span>
-              {status.daemon_running ? "Watching the network ladder." : "Daemon stopped."}
-              {status.coverage?.covered_fraction !== undefined && status.coverage.covered_fraction < 0.999 && (
-                <>{" "}Some of the window was not watched — see the timeline.</>
-              )}
-            </span>
+      <section className="signal">
+        <div className="diagnosis">
+          <div className="instrument">
+            Network verdict {verdict?.confidence && " / " + verdict.confidence + " confidence"}
+          </div>
+          <h1 aria-live="polite">{title}</h1>
+          <p>
+            {verdict?.verdict ||
+              (!watching
+                ? "Live coverage is unavailable. Last update " + fmtTime(until) + "."
+                : suspect
+                  ? "A failed probe alone cannot establish an outage."
+                  : "Unobserved layers remain unknown.")}
+          </p>
+          {verdict?.next_step && (
+            <div className="action">
+              <b>Next step</b>
+              {verdict.next_step}
+            </div>
           )}
-          <a className="btn small" href="#/timeline">
-            Timeline →
-          </a>
-        </div>
-      </section>
-
-      {lastVerdict && latest && (
-        <div className="card" style={{ marginBottom: 18 }}>
-          <h2>Last incident</h2>
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-            <div>
-              <div style={{ fontWeight: 600 }}>{lastVerdict.verdict || `${latest.layer} incident`}</div>
-              <div className="muted small" style={{ marginTop: 4 }}>
-                {fmtTime(latest.started_at)} → {fmtTime(lastEnded)} · {fmtDuration(lastVerdict.duration_s)} · confidence {lastVerdict.confidence || "—"}
-              </div>
-            </div>
-            <div className="row">
-              <IncidentBadge tone={incidentTone(latest)}>{latest.layer}</IncidentBadge>
-              <a className="btn small" href={`#/incident/${encodeURIComponent(latest.id)}`}>
-                Details
+          <div className="row">
+            {open && (
+              <a className="btn primary" href={"#/incident/" + encodeURIComponent(open.id)}>
+                View incident ↗
               </a>
-            </div>
+            )}
+            <a className="btn" href="#/timeline">
+              Timeline →
+            </a>
+            {open && (
+              <span className="mono muted">
+                Open · {fmtDuration((Date.parse(until) - Date.parse(open.started_at)) / 1000)}
+              </span>
+            )}
           </div>
         </div>
-      )}
-
-      <div className="grid-2">
-        <section className="card">
-          <h2>Network ladder</h2>
+        <Medusa active={watching} states={rungs.map((r) => r.state)} />
+      </section>
+      <div className="readings">
+        <section>
+          <h2>Network layers</h2>
           <LayerLadder rungs={rungs} />
-          <p className="muted small" style={{ margin: "12px 0 0" }}>
-            Lowest broken rung wins: the ladder is read from the link up. A ruled-out layer was tested and was fine while the failure was happening.
-            {latest?.verdict?.next_step && (
+        </section>
+        <section>
+          <h2>Recorder</h2>
+          <dl className="kv">
+            <dt>Last update</dt>
+            <dd>{fmtTime(until)}</dd>
+            <dt>Coverage</dt>
+            <dd>
+              {watching
+                ? "Watching"
+                : status.current_coverage?.watching
+                  ? "Unknown"
+                  : status.current_coverage?.reason || "Unknown"}
+            </dd>
+            {status.capture && (
               <>
-                {" "}
-                <strong style={{ color: "var(--text)" }}>Next step:</strong> {latest.verdict.next_step}
+                <dt>Capture</dt>
+                <dd>{status.capture.running ? "Running" : status.capture.enabled ? "Stopped" : "Disabled"}</dd>
+                <dt>Ring packets</dt>
+                <dd>{status.capture.ring?.packets ?? "—"}</dd>
+                <dt>Kernel drops</dt>
+                <dd>{status.capture.kernel_drops ?? "—"}</dd>
               </>
             )}
-          </p>
+            <dt>Version</dt>
+            <dd>{status.version || "—"}</dd>
+          </dl>
+          <h3>Coverage · 24 hours</h3>
+          <CoverageBar
+            since={since}
+            until={until}
+            incidents={recent}
+            coverage={coverage}
+            onIncidentClick={(id) => navigate("#/incident/" + encodeURIComponent(id))}
+          />
+          <small className="muted">Hatching marks missing coverage.</small>
         </section>
-
-        <div>
-          <section className="card">
-            <h2>Coverage · last 24 h</h2>
-            <CoverageBar
-              since={since}
-              until={until}
-              coverage={coverage}
-              incidents={recent}
-              onIncidentClick={(id) => navigate(`#/incident/${encodeURIComponent(id)}`)}
-            />
-            <div className="tl-legend" style={{ marginTop: 10 }}>
-              <span>
-                <span className="swatch" style={{ background: "var(--ok)" }} /> incident
-              </span>
-              <span>
-                <span className="swatch gap" /> not watching
-              </span>
-              {status.coverage && (
-                <span>
-                  watched {fmtDuration(status.coverage.watching_s)} · {status.coverage.gaps || 0} gap{(status.coverage.gaps || 0) === 1 ? "" : "s"}
-                </span>
-              )}
-            </div>
-            {status.current_coverage && !status.current_coverage.watching && (
-              <div className="notice" style={{ marginTop: 12, marginBottom: 0 }}>
-                Not watching right now: {status.current_coverage.reason || "paused"}
-              </div>
-            )}
-          </section>
-
-          <section className="card">
-            <h2>Current network</h2>
-            <dl className="kv">
-              <dt>Interface</dt>
-              <dd className="mono">{status.active_iface || "—"}</dd>
-              <dt>Gateway</dt>
-              <dd className="mono">{status.gateway || "—"}</dd>
-              <dt>DNS</dt>
-              <dd className="mono">{status.dns && status.dns.length ? status.dns.join(", ") : "—"}</dd>
-              <dt>Network</dt>
-              <dd className="mono">{status.network || "—"}</dd>
-              <dt>Wi-Fi</dt>
-              <dd>{status.ssid || "—"}</dd>
-              <dt>Since</dt>
-              <dd>
-                {status.started_at ? fmtTime(status.started_at) : "—"}
-                {status.uptime_s ? <span className="muted"> · up {fmtDuration(status.uptime_s)}</span> : null}
-              </dd>
-              {networks[0]?.gateway_mac && (
-                <>
-                  <dt>Gateway MAC</dt>
-                  <dd className="mono">{networks[0].gateway_mac}</dd>
-                </>
-              )}
-            </dl>
-            <div className="muted small" style={{ marginTop: 10 }}>
-              {status.version ? `LastGasp ${status.version} · ` : ""}
-              {live ? (
-                <>
-                  <span className="live-dot" /> live
-                </>
-              ) : (
-                <>
-                  <span className="live-dot off" /> {status.daemon_running ? "reconnecting…" : "offline"}
-                  {streamNote ? ` (${streamNote})` : ""}
-                </>
-              )}
-            </div>
-          </section>
-        </div>
       </div>
-
-      <section className="card" style={{ marginTop: 18 }}>
-        <h2>Recent incidents</h2>
-        {recent.length === 0 ? (
-          <div className="empty">No incidents recorded. That is either a very good day or the daemon has not been running for long.</div>
-        ) : (
-          <div className="inc-list">
-            {recent.map((inc) => (
-              <IncidentRow key={inc.id} inc={inc} />
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
+      <div className="grid-2" id="recent">
+        <section className="card">
+          <h2>Recent incidents</h2>
+          {recent.length ? (
+            recent.map((inc) => <IncidentRow inc={inc} key={inc.id} />)
+          ) : (
+            <p>No recent incidents available.</p>
+          )}
+        </section>
+        <section className="card">
+          <h2>Current network</h2>
+          <dl className="kv">
+            <dt>Interface</dt>
+            <dd className="mono">{status.active_iface || "—"}</dd>
+            <dt>Gateway</dt>
+            <dd className="mono">{status.gateway || "—"}</dd>
+            <dt>DNS</dt>
+            <dd className="mono">{status.dns && status.dns.length ? status.dns.join(", ") : "—"}</dd>
+            <dt>Network</dt>
+            <dd className="mono">{status.network || "—"}</dd>
+            <dt>Wi-Fi</dt>
+            <dd>{status.ssid || "—"}</dd>
+            <dt>Since</dt>
+            <dd>
+              {status.started_at ? fmtTime(status.started_at) : "—"}
+              {status.uptime_s ? <span className="muted"> · up {fmtDuration(status.uptime_s)}</span> : null}
+            </dd>
+            {networks[0]?.gateway_mac && (
+              <>
+                <dt>Gateway MAC</dt>
+                <dd className="mono">{networks[0].gateway_mac}</dd>
+              </>
+            )}
+          </dl>
+        </section>
+      </div>
+    </>
   );
 }

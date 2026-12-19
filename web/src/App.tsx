@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { clearToken, getToken, setToken } from "./api";
+import { openStatusStream } from "./sse";
+import { getStatus, type Status } from "./api";
 import Now from "./screens/Now";
 import TimelineScreen from "./screens/Timeline";
 import IncidentScreen from "./screens/Incident";
@@ -29,10 +31,14 @@ function TokenGate({ onToken }: { onToken: (token: string) => void }) {
     <div className="gate card">
       <h1>LastGasp needs its access token</h1>
       <p className="muted">
-        The local API only answers this browser with the token printed by <code>lastgasp serve</code>. It is also stored in the file named next to the
-        database (for example <code>lastgasp.db.token</code>).
+        The local API only answers this browser with the token printed by <code>lastgasp serve</code>. It is also stored
+        in the file named next to the database (for example <code>lastgasp.db.token</code>).
       </p>
-      {error && <div className="error-box" style={{ marginTop: 12, marginBottom: 0 }}>{error}</div>}
+      {error && (
+        <div className="error-box" style={{ marginTop: 12, marginBottom: 0 }}>
+          {error}
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -88,6 +94,34 @@ export default function App() {
     window.location.hash = hash;
   }, []);
 
+  const [status, setStatus] = useState<Status | null>(null);
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    if (needToken) return;
+    let timeout: number;
+    const ctrl = new AbortController();
+    void getStatus(ctrl.signal)
+      .then((st) => setStatus((old) => old ?? st))
+      .catch(() => {});
+    const stream = openStatusStream(
+      ({ status }) => {
+        setStatus(status);
+        setLive(true);
+        clearTimeout(timeout);
+        timeout = window.setTimeout(() => setLive(false), 8000);
+      },
+      () => setLive(false),
+    );
+    return () => {
+      ctrl.abort();
+      stream.close();
+      clearTimeout(timeout);
+      setLive(false);
+      setStatus(null);
+    };
+  }, [needToken, generation]);
+  const watching = !!(live && status?.daemon_running && status.current_coverage?.watching);
+  const latest = route.name === "incident" ? route.id : status?.incidents?.latest_id;
   if (needToken) {
     return (
       <div className="shell">
@@ -107,7 +141,21 @@ export default function App() {
     <div className="shell">
       <header className="topbar">
         <a className="brand" href="#/now">
-          LastGasp <small>network flight recorder</small>
+          <svg
+            width="35"
+            height="38"
+            viewBox="0 0 36 40"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            aria-hidden="true"
+          >
+            <path d="M2 18a16 16 0 0 1 32 0Q18 25 2 18ZM9 19Q9 5 18 2Q27 5 27 19M18 2V21" />
+            {[6, 11, 16, 21, 26, 31].map((x, i) => (
+              <path key={x} d={`M${x} 21q-4 4 0 8t0 ${6 + (i % 2) * 3}`} />
+            ))}
+          </svg>{" "}
+          LASTGASP
         </a>
         <nav className="nav" aria-label="Main">
           <a href="#/now" className={route.name === "now" ? "active" : ""}>
@@ -116,13 +164,27 @@ export default function App() {
           <a href="#/timeline" className={route.name === "timeline" ? "active" : ""}>
             Timeline
           </a>
+          <a
+            className={route.name === "incident" ? "active" : ""}
+            href={latest ? "#/incident/" + encodeURIComponent(latest) : "#/timeline"}
+            title={latest ? "Latest incident" : "Browse incident history"}
+          >
+            Incident
+          </a>
         </nav>
         <div className="topbar-right">
-          <span>local · read-only</span>
+          <span role="status">
+            <i className={"live-dot" + (watching ? "" : " off")} />
+            {watching ? "Recording" : live ? "Paused" : "Disconnected"}
+          </span>
+          <span className="local">Local only</span>
           <button
             className="btn small"
             title="Forget the token in this browser"
             onClick={() => {
+              const clean = new URL(location.href);
+              clean.searchParams.delete("token");
+              history.replaceState(null, "", clean);
               clearToken();
               setToken("");
               setTokenState("");
@@ -134,11 +196,34 @@ export default function App() {
         </div>
       </header>
       <main className="content">
-        {route.name === "now" && <Now key={`now-${generation}-${token ? "t" : "n"}`} onUnauthorized={onUnauthorized} navigate={navigate} />}
-        {route.name === "timeline" && <TimelineScreen key={`tl-${generation}-${token ? "t" : "n"}`} onUnauthorized={onUnauthorized} navigate={navigate} />}
-        {route.name === "incident" && <IncidentScreen key={`inc-${route.id}-${generation}-${token ? "t" : "n"}`} id={route.id} onUnauthorized={onUnauthorized} />}
+        {route.name === "now" && (
+          <Now
+            reconnect={() => setGeneration((g) => g + 1)}
+            status={status}
+            watching={watching}
+            key={`now-${generation}-${token ? "t" : "n"}`}
+            onUnauthorized={onUnauthorized}
+            navigate={navigate}
+          />
+        )}
+        {route.name === "timeline" && (
+          <TimelineScreen
+            key={`tl-${generation}-${token ? "t" : "n"}`}
+            onUnauthorized={onUnauthorized}
+            navigate={navigate}
+          />
+        )}
+        {route.name === "incident" && (
+          <IncidentScreen
+            key={`inc-${route.id}-${generation}-${token ? "t" : "n"}`}
+            id={route.id}
+            onUnauthorized={onUnauthorized}
+          />
+        )}
       </main>
-      <footer className="footer">LastGasp runs on this machine. Nothing on this page leaves it: no telemetry, no external fonts, no CDN.</footer>
+      <footer className="footer">
+        LastGasp runs on this machine. Nothing on this page leaves it: no telemetry, no external fonts, no CDN.
+      </footer>
     </div>
   );
 }

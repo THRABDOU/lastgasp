@@ -22,6 +22,7 @@ export function verdictTone(status: string | undefined): Tone {
 
 // incidentTone maps an incident row to a color tone.
 export function incidentTone(inc: Incident): Tone {
+  if (inc.coverage_gap || inc.verdict?.coverage_gap || inc.verdict?.status === "unknown") return "unknown";
   if (inc.phase === "open") {
     return inc.kind === "degradation" ? "warn" : "bad";
   }
@@ -49,9 +50,19 @@ export function IncidentRow({ inc }: { inc: Incident }) {
   const sentence = inc.verdict?.verdict || `${inc.layer} incident (${inc.phase})`;
   return (
     <a className="inc-row" href={`#/incident/${encodeURIComponent(inc.id)}`}>
-      <span className="inc-when">{new Date(inc.started_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+      <span className="inc-when">
+        {new Date(inc.started_at).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        })}
+      </span>
       <IncidentBadge tone={tone}>{inc.layer || "network"}</IncidentBadge>
-      <span className="muted small">{inc.kind || "outage"}{inc.phase === "open" ? " · open" : ""}</span>
+      <span className="muted small">
+        {inc.kind || "outage"}
+        {inc.phase === "open" ? " · open" : ""}
+      </span>
       <span className="inc-sentence">{sentence}</span>
       <span className="inc-dur">{inc.phase === "open" ? "now" : duration(inc)}</span>
     </a>

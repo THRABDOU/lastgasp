@@ -34,6 +34,7 @@ jobs:
           set -euo pipefail
           cd web
           npm ci --no-audit --no-fund
+          npm test
           npm run build
           cd ..
           if [ -n "$(git status --porcelain -- web/dist)" ]; then

@@ -63,6 +63,11 @@ export function coverageSegments(
   if (cursor < endMs) pushGap(cursor, endMs, "no coverage recorded");
 
   const incs = incidents
+    .filter(
+      (inc) =>
+        Date.parse(inc.started_at) <= endMs &&
+        Date.parse(inc.ended_at || inc.closed_at || new Date(endMs).toISOString()) >= startMs,
+    )
     .map((inc) => {
       const s = clamp(new Date(inc.started_at).getTime());
       const eRow = inc.ended_at || inc.closed_at;
@@ -75,7 +80,14 @@ export function coverageSegments(
     })
     .filter((x) => x.left >= 0 && x.left <= 100);
 
-  return { gaps: gaps.map((g) => ({ ...g, from: ((g.from - startMs) / span) * 100, to: ((g.to - startMs) / span) * 100 })) as Segment[], incidents: incs };
+  return {
+    gaps: gaps.map((g) => ({
+      ...g,
+      from: ((g.from - startMs) / span) * 100,
+      to: ((g.to - startMs) / span) * 100,
+    })) as Segment[],
+    incidents: incs,
+  };
 }
 
 export default function CoverageBar({ since, until, coverage, incidents = [], onIncidentClick }: CoverageBarProps) {
@@ -83,9 +95,10 @@ export default function CoverageBar({ since, until, coverage, incidents = [], on
   const endMs = new Date(until).getTime();
   const { gaps, incidents: marks } = coverageSegments(coverage, incidents, startMs, endMs);
   return (
-    <div className="tl-track" style={{ height: 26 }} title="Coverage: watched time and gaps">
+    <div className="tl-track coverage" style={{ height: 26 }} title="Coverage: watched time and gaps">
       {marks.map(({ inc, left, width }) => (
-        <div
+        <button
+          aria-label={"Open incident " + inc.id}
           key={inc.id}
           className={`tl-marker${inc.kind === "degradation" ? " degraded" : ""}${inc.phase === "open" ? " open" : ""}`}
           style={{ left: `${left}%`, width: `${Math.max(width, 0.35)}%` }}
@@ -94,7 +107,12 @@ export default function CoverageBar({ since, until, coverage, incidents = [], on
         />
       ))}
       {gaps.map((g, i) => (
-        <div key={i} className="tl-gap" style={{ left: `${g.from}%`, width: `${Math.max(0.2, g.to - g.from)}%` }} title={g.label} />
+        <div
+          key={i}
+          className="tl-gap"
+          style={{ left: `${g.from}%`, width: `${Math.max(0.2, g.to - g.from)}%` }}
+          title={g.label}
+        />
       ))}
     </div>
   );

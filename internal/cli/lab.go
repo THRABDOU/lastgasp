@@ -216,8 +216,10 @@ func writeLabList(w io.Writer, all []academy.Scenario) {
 }
 
 func writeLabScenario(w io.Writer, s academy.Scenario) {
+	fmt.Fprintln(w, "LASTGASP / OFFLINE LAB")
 	fmt.Fprintf(w, "%s\n", s.Title)
-	fmt.Fprintf(w, "%s\n\n", s.Story)
+	writeProse(w, "", s.Story)
+	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Evidence:")
 	for _, e := range s.Events {
 		fmt.Fprintf(w, "  %s  %-8s %-12s %s\n",
@@ -318,7 +320,7 @@ func writeLabVerdict(w io.Writer, v diagnose.Verdict) {
 		fmt.Fprintf(w, "  broken layer: %s\n", v.BrokenLayer)
 	}
 	if v.Verdict != "" {
-		fmt.Fprintf(w, "  %s\n", v.Verdict)
+		writeProse(w, "  ", v.Verdict)
 	}
 	if v.NextStep != "" {
 		fmt.Fprintf(w, "  next step: %s\n", v.NextStep)

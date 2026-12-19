@@ -28,11 +28,30 @@ listed as an open hardware item in `docs/phase-4.md` / `docs/phase-5.md`.
 
 ### How much disk does it use?
 
-The SQLite database holds raw samples for 48 hours, rollups for 90 days,
-incidents for 90 days, with a 1 GB quota. Captures live in a memory ring; only
-the frozen window of a closed incident (2 minutes before to 2 minutes after, at
-most 16 MiB per incident by default) is written to disk. A redacted or plain
-`.gasp` bundle is typically a few hundred kilobytes to a few megabytes.
+The build plan targets 48 hours of raw samples, 90 days of rollups and
+incidents, and a 1 GB database quota. The current database stores these
+records without automatic retention or quota enforcement, so disk usage can
+grow over time. Captures live in a bounded memory ring. The recorder writes
+the available packet window around a closed incident, subject to a default
+16 MiB retained-frame limit plus pcapng container overhead. A redacted or
+plain `.gasp` bundle typically ranges from a few hundred kilobytes to a few
+megabytes depending on its evidence.
+
+### What happens if the machine suddenly loses power?
+
+The recorder writes samples, events and incidents to SQLite during operation.
+Previously persisted history is available when the database is reopened,
+subject to the integrity of storage. Current SQLite WAL mode with
+`synchronous=NORMAL` may lose recent committed transactions after a power
+failure, in addition to observations still queued in memory.
+
+Finished capture files and exported bundles normally remain on disk. The
+rolling packet ring lives in RAM, so its unfrozen contents are lost. A
+persisted open incident becomes unknown on the next restart. An abrupt
+restart can currently overstate the observation coverage of the previous
+open interval. See the [storage and power-loss recovery section](../README.md#storage-and-power-loss-recovery)
+for file locations, backup instructions, recovery behavior and outstanding
+durability improvements.
 
 ### Can I run it without root?
 

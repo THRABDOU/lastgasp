@@ -11,7 +11,7 @@
 
 LastGasp is a local network flight recorder for Linux. It continuously observes six layers of connectivity, identifies likely causes of outages, and preserves the evidence needed to investigate them later. An optional rolling packet capture retains traffic around incidents, while a self-contained `.gasp` bundle makes an incident portable and replayable offline.
 
-[Quick start](#quick-start) · [Dashboard](#dashboard) · [Installation](#installation) · [Architecture](#architecture) · [Privacy](#privacy) · [Project status](#project-status)
+[Quick start](#quick-start) · [Dashboard](#dashboard) · [Installation](#installation) · [Recording and configuration](#recording-and-configuration) · [Storage and power-loss recovery](#storage-and-power-loss-recovery) · [Incident workflow](#incident-workflow) · [Command reference](#command-reference) · [Project status](#project-status)
 
 ## Why LastGasp?
 
@@ -37,11 +37,20 @@ The web UI comes embedded in the executable, including its fonts, scripts and as
 
 [See MEDUSA in motion](docs/medusa.gif), using the recorded layer states from the sample incident.
 
+### Using the dashboard
+
+1. On **Now**, check the recorder status and last update before interpreting the verdict. Inspect the six layer rows, the evidence available for each layer and the recent incident list.
+2. Select **Timeline** to inspect the previous 1 hour, 6 hours, 24 hours or 7 days. Move across the tracks with the pointer or use the keyboard time selector. Hatched areas identify unavailable coverage.
+3. Select an incident marker or entry to open its saved diagnosis. Compare the confidence, evidence and next step with the incident timeline.
+4. In **Incident**, use the time slider to inspect layer states and packets around a chosen moment. Select the full or redacted bundle button when you want to keep a standalone copy.
+
+MEDUSA uses solid purple filaments for responding layers, amber for suspect or degraded layers, interrupted red filaments for failures and dim dashed filaments for unknown observations. Read the textual layer states and the verdict for the precise interpretation. The moving particles are decorative. Use **Pause motion** to stop the animation manually.
+
 ## Features
 
 - **Continuous monitoring** of link, address, gateway, Internet, DNS and application connectivity, with bounded probe budgets and configurable targets.
 - **Explainable incident diagnosis** using deterministic rules, confidence levels, evidence references and practical next steps.
-- **Persistent history** in SQLite with explicit coverage gaps for stopped, disconnected or suspended recording.
+- **Persistent history** in SQLite with coverage tracking. Graceful shutdown and suspend/resume record coverage gaps. Abrupt power loss has additional [recovery limitations](#storage-and-power-loss-recovery).
 - **Optional packet capture** with a bounded memory ring and incident-specific pcapng evidence.
 - **Portable evidence** in versioned, integrity-checked `.gasp` archives, including a printable offline HTML report.
 - **Rootless training and replay** using sample scenarios and the same diagnosis engine as the recorder.
@@ -79,18 +88,30 @@ The demonstration bundle is generated from deterministic fixture data. See the [
 
 ## Installation
 
-LastGasp targets Linux on AMD64 and ARM64. The recorder uses Linux networking facilities, and the service installer requires systemd. Build from source to use the current development version.
+### Requirements
+
+| Requirement | Details |
+| --- | --- |
+| Operating system | Linux on AMD64 or ARM64, including 64-bit Raspberry Pi distributions |
+| Go | 1.27.5 or newer, to build from source |
+| Node.js | 22 or newer for rebuilding the dashboard only |
+| systemd | Required for service installation and automatic startup; foreground recording works without it |
+| Privileges | Ordinary user for offline replay, training and TCP/DNS probes. Raw packet capture and ICMP may require `CAP_NET_RAW` or root. |
+| Storage | A writable local directory with room for history, evidence files and the SQLite write-ahead log |
+
+The development preview can build on Windows and other operating systems, but the full Linux recorder, packet capture, netlink monitoring and systemd integration are supported on Linux. No tagged release has been published at the current project stage, so the instructions below build the current source.
 
 ### Build the executable
 
 ```sh
 CGO_ENABLED=0 go build -trimpath -o lastgasp ./cmd/lastgasp
+./lastgasp version
 ./lastgasp doctor --no-icmp
 ```
 
 The resulting binary includes the dashboard. Node.js is only needed when developing or rebuilding the frontend.
 
-### Run the recorder
+### Run the recorder in a terminal
 
 ```sh
 ./lastgasp serve --db ./lastgasp.db --no-icmp
@@ -98,7 +119,17 @@ The resulting binary includes the dashboard. Node.js is only needed when develop
 
 Open the URL printed by the interactive terminal at startup. The default address is `http://127.0.0.1:8787/`, and the access token is stored in `lastgasp.db.token`. Keep the token private.
 
-### Install as a system service
+The recorder continuously writes observations to the specified database, even when nobody has the dashboard open. Press Ctrl+C for an orderly shutdown. Run the same command again with the same database path to continue using the recorded history.
+
+If port 8787 is already occupied, choose a different loopback port:
+
+```sh
+./lastgasp serve --db ./lastgasp.db --addr 127.0.0.1:8788 --no-icmp
+```
+
+Use the matching address with `status`, `incidents` and `show`. These commands prefer the live API before falling back to the supplied database.
+
+### Install as an always-on system service
 
 ```sh
 sudo install -m 0755 lastgasp /usr/local/bin/lastgasp
@@ -106,9 +137,227 @@ sudo /usr/local/bin/lastgasp install --dry-run
 sudo /usr/local/bin/lastgasp install
 ```
 
-For optional packet collection, use `sudo /usr/local/bin/lastgasp install --capture` when installing the service on a machine and network you are authorized to monitor. The hardened service grants `CAP_NET_RAW` for raw sockets.
+The service installer enables automatic startup at boot and starts the recorder. The unit uses a dynamic service user, automatic restart after failure, a dedicated state directory and restricted capabilities.
 
-The service stores its database and UI token under `/var/lib/lastgasp/`. Use the contents of `lastgasp.db.token` as the `token` query parameter in the local dashboard URL.
+To enable optional packet collection at installation time, use the following command on a machine and network you are authorized to monitor. The service grants `CAP_NET_RAW` for raw sockets.
+
+```sh
+sudo /usr/local/bin/lastgasp install --capture
+```
+
+Use either the normal installation command or the capture-enabled command when setting up the service. If you regenerate the unit of an already-running service, restart it to apply the updated capture setting.
+
+```sh
+sudo systemctl restart lastgasp
+systemctl status lastgasp
+sudo journalctl -u lastgasp -n 50 --no-pager
+```
+
+The service stores its database and UI token under `/var/lib/lastgasp/`. Retrieve the private token locally with `sudo cat /var/lib/lastgasp/lastgasp.db.token`. Open `http://127.0.0.1:8787/?token=YOUR_TOKEN` in your browser, substituting the value.
+
+For a headless Linux machine you already administer over SSH, forward the recorder's loopback port to your own computer:
+
+```sh
+ssh -N -L 127.0.0.1:18787:127.0.0.1:8787 user@your-linux-host
+```
+
+While that SSH connection is open, use `http://127.0.0.1:18787/?token=YOUR_TOKEN` in your local browser. Obtain the token from the recorder host through your authorized SSH session.
+
+### Stop, start and remove the service
+
+```sh
+sudo systemctl stop lastgasp
+sudo systemctl start lastgasp
+sudo systemctl restart lastgasp
+```
+
+To remove the service and its automatic startup:
+
+```sh
+sudo lastgasp uninstall --dry-run
+sudo lastgasp uninstall
+```
+
+Uninstall preserves the database and recorded evidence. If you later reinstall with the same data path, LastGasp can reopen the existing database.
+
+## Recording and configuration
+
+### What the recorder observes
+
+The recorder watches changes to the local network and performs scheduled probes. The diagnosis engine evaluates the available observations across these layers.
+
+| Layer | Observation | Default cadence |
+| --- | --- | --- |
+| Link | Interface state and carrier | Host snapshots every 2 seconds and Linux watcher events |
+| Address | Local address configuration | Host snapshots and watcher events |
+| Gateway | Local router reachability | ICMP every 2 seconds when available |
+| Internet | TCP connectivity to external targets | Every 5 seconds |
+| DNS | Resolution through configured and public resolvers | Every 10 seconds |
+| App | TCP reachability of an explicitly configured application target | Every 30 seconds, when configured |
+
+The default Internet targets are `1.1.1.1:443` and `8.8.8.8:443`. The public DNS resolver is `1.1.1.1` and the default probe name is `example.com`. These are actual diagnostic network requests. Active probes are bounded by a default budget of 240 probes per minute and two concurrent probes per layer cycle. Probe cadence can change in response to recorded conditions.
+
+Application monitoring is opt-in. An unobserved layer stays unknown. A TCP connection to an application port tests reachability, while HTTP status, response content and authenticated workflows require other evidence.
+
+### Customize the recorder
+
+For a foreground recorder, choose your own interface, target addresses, DNS resolver and application endpoint:
+
+```sh
+./lastgasp serve --db ./lastgasp.db \
+  --target 1.1.1.1:443 --target 8.8.8.8:443 \
+  --public-dns 1.1.1.1 --dns-name example.com \
+  --app-target example.com:443 --no-icmp
+```
+
+Replace the targets with endpoints that make sense for the network you are troubleshooting. Use `--iface` with your interface name, such as `eth0`, to pin observations to that interface. By default the recorder follows the default-route interface.
+
+| `serve` option | Default | Purpose |
+| --- | --- | --- |
+| `--db` | `/var/lib/lastgasp/lastgasp.db` on Linux, unless `LASTGASP_DB` is set | Persistent database path |
+| `--addr` | `127.0.0.1:8787` | Loopback HTTP API and dashboard |
+| `--iface` | Default-route interface | Interface to diagnose |
+| `--target` | Two public TCP targets | Internet probe destination, repeatable |
+| `--app-target` | Unset | Application TCP target, repeatable |
+| `--public-dns` / `--dns-name` | `1.1.1.1` / `example.com` | Comparison resolver and DNS query |
+| `--timeout` | `1s` | Per-probe timeout |
+| `--monitor-interval` | `2s` | Host state polling interval |
+| `--gateway-interval` | `2s` | Gateway probe interval |
+| `--internet-interval` | `5s` | Internet probe interval |
+| `--dns-interval` | `10s` | DNS probe interval |
+| `--app-interval` | `30s` | Application probe interval |
+| `--budget` / `--parallel` | `240` / `2` | Probe budget per minute and layer concurrency |
+| `--no-icmp` | Off | Skip raw ICMP echo probes |
+| `--capture` | Off | Enable the optional flight recorder |
+| `--capture-iface` | Default-route interface | Interface used for packet capture |
+| `--capture-profile` | `minimal` | Select the capture profile |
+| `--capture-ring-bytes` | `67108864` (64 MiB) | Packet ring byte limit |
+| `--capture-ring-age` | `10m` | Maximum ring age |
+| `--capture-dir` | `evidence/` next to the DB | Location of frozen pcapng files |
+| `--capture-promiscuous` | Off | Optional promiscuous capture for an authorized test network |
+| `--ui-token` | Generate or reuse token file | Custom private access token |
+| `--no-ui` | Off | Serve the legacy read-only JSON API without the dashboard |
+
+Use `lastgasp serve --help` for the current option list.
+
+### Check recorder health
+
+The `status` command produces JSON. In a separate terminal:
+
+```sh
+./lastgasp status
+./lastgasp incidents --limit 10
+./lastgasp incidents --json
+```
+
+Important fields in the status response include:
+
+| Field | Meaning |
+| --- | --- |
+| `source` / `daemon_running` | Whether the snapshot came from the active recorder or stored data |
+| `started_at` / `uptime_s` | Current daemon session and uptime |
+| `probes` | Per-layer success, failure and last-probe information |
+| `coverage` | Recorded observation time and gaps, subject to the crash-recovery limitation below |
+| `store.flush_errors` / `store.rows_dropped` | Storage health and lost queued observations |
+| `bus.dropped` / `detector.errors` | Dropped events and incident persistence errors |
+| `capture` | Capture status, ring size, frozen files, errors and kernel drops when enabled |
+| `process` | CPU time, resident memory and process runtime counters when available |
+
+The status command can read a stored database directly after the recorder is stopped:
+
+```sh
+./lastgasp status --offline --db ./lastgasp.db
+./lastgasp incidents --offline --db ./lastgasp.db
+```
+
+When the recorder is installed as a service, use its actual database path and appropriate file-read permissions. The live status API is useful without opening the private database files directly.
+
+## Storage and power-loss recovery
+
+### Where is my history saved?
+
+LastGasp persists network observations and incident records in SQLite throughout the recording session. This means several days of recorded history are stored on disk independently of the browser, and restarting the daemon using the same database preserves the history that reached durable storage.
+
+| File or directory | Contents |
+| --- | --- |
+| `lastgasp.db` | Probe results, events, minute rollups, network identities, coverage, incident verdicts and evidence references |
+| `lastgasp.db-wal` | SQLite write-ahead log, which can hold database commits awaiting checkpoint |
+| `lastgasp.db-shm` | SQLite shared-memory coordination file, when present |
+| `lastgasp.db.token` | Private dashboard access token |
+| `evidence/*.pcapng` | Saved packet evidence from closed incidents, when capture is enabled |
+| systemd journal | Operational service output, including startup and runtime errors |
+
+The system service uses `/var/lib/lastgasp/`. A foreground recorder uses the path supplied with `--db` and the evidence directory next to it unless you set `--capture-dir`.
+
+Probe and event writes are queued in memory and committed in database transactions approximately once per second. A failed database batch is retried within a bounded queue, and overflows are counted.
+
+### What happens after four days of recording if the PC loses power?
+
+**The previously persisted history remains available when the computer comes back online**, provided the underlying storage is intact. There are important distinctions between logs, finished incident files and data still held in memory.
+
+| Data at the moment of power loss | Recovery behavior in the current version |
+| --- | --- |
+| Historical samples, state events and incident verdicts already on durable storage | Reopened from the same SQLite database after restart |
+| Queued observations awaiting the next write | Lost with the in-memory queue |
+| Recent committed SQLite transactions | Some may be rolled back following a power failure |
+| Fully saved incident capture files and exported bundles | Usually remain available, subject to file durability and disk integrity |
+| Capture currently being written | Can be incomplete or missing after an abrupt shutdown |
+| Rolling packet buffer | Lost, because the ring is in RAM |
+| Previously persisted incident still open at restart | Closed as `unknown`, with a restart reason and coverage-gap flag |
+| Time when the computer had no power | Unobserved by the recorder |
+
+The database uses SQLite WAL mode with `synchronous=NORMAL`. WAL provides consistency across crashes, but this configuration can lose recent committed transactions during sudden power loss. Although writes are batched every second, the current configuration gives no guaranteed one-second upper bound on data loss. See [SQLite's synchronous settings](https://sqlite.org/pragma.html#pragma_synchronous).
+
+**Known recovery limitation:** a previous open coverage interval is currently closed at the next startup time. After an abrupt stop, this can overstate observed coverage across the downtime, even though a restart event is recorded and unfinished incidents become unknown. Treat coverage spanning an unexpected interruption cautiously. Accurate crash-gap reconstruction and a disk-backed capture ring are priority durability improvements before a formal production release.
+
+### Recover recording after a restart
+
+The installed and enabled systemd service starts automatically when Linux boots. Check that it is running and has reopened the original database:
+
+```sh
+systemctl status lastgasp
+sudo journalctl -u lastgasp -b -n 50 --no-pager
+lastgasp status
+lastgasp incidents
+```
+
+For manual recording, restart the process with the same `--db` and capture options. To inspect saved data before restarting a manually operated daemon:
+
+```sh
+./lastgasp status --offline --db ./lastgasp.db
+./lastgasp incidents --offline --db ./lastgasp.db
+```
+
+Keep the database and its associated WAL files together. The database file alone may lack transactions that still reside in the WAL. Avoid manually deleting or moving SQLite sidecar files after a crash.
+
+### How much disk space does LastGasp use?
+
+The packet buffer is bounded in memory to 64 MiB or ten minutes by default. Closed-incident packet selections have a default 16 MiB cap on retained frame bytes, with pcapng container overhead in addition. Longer or older incident windows can have missing packets or a truncation note.
+
+Probe history, minute rollups and incidents accumulate in SQLite. The build plan specifies retention targets of 48 hours for raw samples, 90 days for rollups and incidents, and a 1 GB database quota. Automatic expiration and quota enforcement are not implemented in the current recorder. Monitor disk usage and plan long-running storage accordingly.
+
+```sh
+sudo du -sh /var/lib/lastgasp
+df -h /var/lib/lastgasp
+```
+
+For a manual session, inspect the actual database and evidence directory instead. The timeline UI supports views up to seven days, independently of the amount of history stored on disk.
+
+### Back up recorded data
+
+The simplest consistent backup is a copy of the entire data directory with the recorder stopped. This preserves history and associated evidence as a unit. For the installed Linux service:
+
+```sh
+backup="$HOME/lastgasp-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
+sudo systemctl stop lastgasp
+sudo sh -c 'umask 077; tar -C /var/lib/lastgasp -czf "$1" .' sh "$backup"
+sudo systemctl start lastgasp
+sudo tar -tzf "$backup"
+```
+
+Check that the archive was created successfully before relying on it. The brief service stop produces a recording gap. For foreground recording, stop the process cleanly and back up its database and evidence files together. Include a separately configured capture directory if applicable.
+
+Backups contain the private UI token and may contain original network identifiers and captured traffic. Store them with restricted access. For sharing a single incident, export and review a redacted bundle instead.
 
 ## Incident workflow
 
@@ -129,6 +378,189 @@ For a recorder started with `--db ./lastgasp.db`:
 For the system service, use the installed `lastgasp` command and `/var/lib/lastgasp/lastgasp.db` as the database path.
 
 Review redacted bundles before sharing. They preserve timing, sizes and traffic patterns that may still be sensitive.
+
+### Understand the verdict
+
+The verdict identifies a likely failed layer using timestamped observations. It includes a confidence level, evidence references, the layers that can be ruled out, and a suggested next step.
+
+| Verdict status | Interpretation |
+| --- | --- |
+| `healthy` | Available evidence supports a working network within the observed scope |
+| `degraded` | Observations indicate degraded connectivity or performance |
+| `broken` | The rules have sufficient evidence of a failed layer |
+| `unknown` | The available observations are insufficient to make a reliable diagnosis |
+
+One recorder has one network viewpoint. A silent upstream connection can have several causes. LastGasp explains the likely reason and the supporting facts, along with the confidence level and any limitations. For application reachability configure an app target, and for packet evidence enable capture before the outage occurs.
+
+### Enable packet evidence
+
+To run a temporary capture-enabled recorder, start it on Linux on a network you are authorized to monitor:
+
+```sh
+sudo ./lastgasp serve --capture --capture-profile minimal \
+  --db ./lastgasp-capture.db --addr 127.0.0.1:8789
+```
+
+The capture buffer retains recent traffic in memory. The recorder writes a pcapng file when an incident closes, selecting available traffic around the failure and recovery, up to the capture limits. If the ring does not contain the whole interval, the incident can carry evidence notes explaining missing or truncated traffic.
+
+The minimal capture profile intentionally limits packet collection:
+
+| Protocol | Data retained |
+| --- | --- |
+| ARP | Full frame |
+| DHCP and DHCPv6 | Full frame |
+| DNS | Full matching frames, including names and answers |
+| ICMP and ICMPv6 | Full frame |
+| TCP | SYN, FIN and RST headers |
+| Other traffic | Filtered out by the minimal profile |
+
+The opt-in `full` profile captures substantially more traffic, including payloads. Use it only for short, deliberately scoped sessions with authorization. See [capture ethics](docs/capture-ethics.md).
+
+### Export a full or redacted incident
+
+In the Incident view, use the bundle download buttons to export evidence. From the terminal, list incident IDs first and substitute the ID of a recorded incident in the commands below:
+
+```sh
+./lastgasp incidents --addr 127.0.0.1:8789
+incident_id='REPLACE_WITH_INCIDENT_ID'
+sudo ./lastgasp export "$incident_id" --db ./lastgasp-capture.db --out case.gasp
+sudo ./lastgasp export "$incident_id" --db ./lastgasp-capture.db --redact --out case-redacted.gasp
+```
+
+The export command reads the database and any saved capture files directly. On a root-owned capture directory, run it with appropriate read permissions. If root created the exported bundle, grant your own test-user account read access before opening a copy offline. A bundle can be exported without packet capture, in which case it contains the available event and verdict evidence.
+
+### What's inside a .gasp bundle?
+
+A `.gasp` file is a ZIP archive in the versioned `lastgasp.bundle.v1` format.
+
+| Entry | Content |
+| --- | --- |
+| `manifest.json` | Bundle version, recorder information, redaction status and per-file SHA-256 hashes |
+| `incident.json` | Incident timestamps, phase, verdict, confidence and evidence references |
+| `events.jsonl` | Timestamped events and observations used for replay |
+| `capture.pcapng` | Optional incident packet capture |
+| `report.html` | Self-contained, printable incident report |
+
+The reader checks format, entry names, sizes and hashes, and rejects malformed or oversized archives. A hash can establish consistency with the manifest, and authenticating the sender requires separate trust.
+
+### Replay and inspect evidence offline
+
+Copy an exported bundle to a machine with LastGasp available. The replay functions require neither the original database nor network connectivity.
+
+```sh
+./lastgasp open case-redacted.gasp
+./lastgasp open case-redacted.gasp --at 5s --window 30s --packets
+./lastgasp open case-redacted.gasp --json
+./lastgasp open case-redacted.gasp --html report.html
+```
+
+The `--at` flag accepts seconds after the start of the evidence timeline or an RFC3339 timestamp, such as `2026-12-01T03:12:05Z`. When you specify a time, the output includes layer states and nearby packet summaries. Open the generated `report.html` in a browser or print it to PDF.
+
+For a bundle that contains packet evidence, use Wireshark to inspect the pcapng file:
+
+```sh
+unzip -l case-redacted.gasp
+unzip -p case-redacted.gasp capture.pcapng > case-redacted.pcapng
+wireshark case-redacted.pcapng
+```
+
+ARP, DNS, ICMP and TCP handshake filters are useful for relating the capture to the verdict. Inspect the report and the capture together, using the actual incident timestamps.
+
+## Command reference
+
+Run `./lastgasp --help` from a local build or `lastgasp --help` after installing the binary.
+
+| Command | Use |
+| --- | --- |
+| `doctor` | One-shot diagnosis of link, address, gateway, Internet and DNS |
+| `serve` | Start continuous recording, optional capture and the local API/dashboard |
+| `status` | Inspect live recorder or stored database health as JSON |
+| `incidents` | List recorded incidents |
+| `show <incident-id>` | Read one incident and its verdict |
+| `export <incident-id>` | Write a portable incident bundle, optionally redacted |
+| `open <bundle.gasp>` | Replay a bundle and extract an offline report |
+| `lab [scenario]` | Practice diagnosing deterministic network failures offline |
+| `install` | Generate, enable and start the Linux systemd service |
+| `uninstall` | Stop and remove the service while retaining history |
+| `version` | Display version, commit and build date |
+
+For details on any command, append `--help`.
+
+```sh
+./lastgasp doctor --no-icmp --json
+./lastgasp status --offline --db ./lastgasp.db
+./lastgasp incidents --offline --db ./lastgasp.db --limit 20 --json
+./lastgasp serve --help
+./lastgasp open --help
+```
+
+### Exit codes for scripts
+
+The exit status is command-specific. In particular, `doctor` uses:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Healthy |
+| 1 | Degraded or unknown |
+| 2 | Broken |
+| 3 | Usage or environment error |
+
+`lab` returns 0 for a correct answer or list operation, 1 for an incorrect answer and 3 for usage errors. Successful status, incident queries, replay and export return 0. Review the specific command's help for missing data and error codes.
+
+### Local API and automation
+
+The loopback API is read-only. Its endpoints support local diagnostics and front-end development.
+
+```sh
+curl -fsS http://127.0.0.1:8787/healthz
+curl -fsS http://127.0.0.1:8787/v1/status
+curl -fsS 'http://127.0.0.1:8787/v1/samples?limit=10'
+curl -fsS 'http://127.0.0.1:8787/v1/incidents?limit=10'
+```
+
+The legacy local JSON routes and health endpoint remain token-free on loopback. The dashboard, timeline, stream, replay and bundle investigation routes require the local token in UI mode. Use a bearer header for protected requests:
+
+```sh
+read -rs -p 'LastGasp token: ' token
+echo
+curl -fsS -H "Authorization: Bearer $token" \
+  http://127.0.0.1:8787/v1/timeline
+unset token
+```
+
+| Route | Purpose |
+| --- | --- |
+| `/healthz` | API health |
+| `/v1/status` | Daemon and database status |
+| `/v1/samples`, `/v1/events`, `/v1/networks` | Recent recorder observations and networks |
+| `/v1/coverage` | Coverage history |
+| `/v1/incidents`, `/v1/incidents/<id>` | Recorded incidents and verdict |
+| `/v1/timeline?since=...&until=...` | Per-layer time series and incident intervals |
+| `/v1/stream` | Live server-sent status events |
+| `/v1/incidents/<id>/replay?at=...` | Incident evidence at a selected timestamp |
+| `/v1/incidents/<id>/bundle?redact=1` | Download of a redacted incident bundle |
+
+The UI uses the same local API and stream. See [Phase 5](docs/phase-5.md) for endpoint schemas and constraints.
+
+## Offline training
+
+The rootless lab mode presents a network failure scenario, the recorded evidence and a question. You can choose the likely failed layer before the diagnosis engine reveals its answer and explanation.
+
+```sh
+./lastgasp lab --list
+./lastgasp lab
+./lastgasp lab upstream-blackhole
+```
+
+| Scenario | Problem to investigate |
+| --- | --- |
+| `rogue-dhcp` | Address configuration disrupted by DHCP |
+| `flapping-link` | Repeated link loss |
+| `upstream-blackhole` | Gateway reachable while external paths fail |
+| `dead-resolver` | DNS resolution failure |
+| `dns-hijack` | Unexpected DNS responses |
+
+The lab uses the same deterministic diagnosis rules as the recorder. It requires no live fault injection or raw-socket permissions.
 
 ## Architecture
 
@@ -151,12 +583,12 @@ flowchart TD
 | --- | --- |
 | Recorder | Go, Linux netlink and scheduled network probes |
 | Diagnosis | Rule-based, event-driven evaluation across six connectivity layers |
-| Storage | SQLite in WAL mode with migrations, retention and coverage tracking |
+| Storage | SQLite in WAL mode with schema migrations, minute rollups and coverage tracking |
 | Capture | Optional AF_PACKET capture and a bounded memory ring |
 | Interface | React, TypeScript, Vite, uPlot and a procedural Canvas 2D renderer |
 | Evidence | Versioned `.gasp` bundle with event records, hashes, report and optional pcapng |
 
-The diagnosis engine consumes recorded observations, so replay uses the same evidence as the original verdict. The default capture ring is bounded to 64 MiB or ten minutes, whichever comes first.
+The diagnosis engine evaluates recorded observations using pure rules, and regression fixtures verify the verdict and replay contract. The recorder stores network samples and incident evidence references, while the optional default capture ring is bounded to 64 MiB or ten minutes, whichever comes first.
 
 For details, consult the [engineering history](docs/engineering.md), [build plan](docs/build-plan.md) and [phase 5 implementation log](docs/phase-5.md).
 
@@ -164,9 +596,26 @@ For details, consult the [engineering history](docs/engineering.md), [build plan
 
 LastGasp keeps its history and evidence on the machine. It requires no cloud account and sends no telemetry. Active probes contact configured diagnostic targets at a bounded cadence. The web API binds to loopback and the protected UI and investigation endpoints require a local access token.
 
-Packet capture is optional. Redacted exports pseudonymize addresses, MACs, hostnames and DNS names. A recording gap produces unknown network state, and every verdict is limited to the observations made by one recorder. Bundle hashes establish file integrity.
+Packet capture is optional. Redacted exports pseudonymize addresses, MACs, hostnames and DNS names. Every verdict is limited to the observations made by one recorder, and interrupted recording leaves network history uncertain. See the [power-loss recovery limitations](#storage-and-power-loss-recovery). Bundle hashes establish file integrity against the manifest.
+
+The database, token file and captured packet evidence reside on disk without application-level encryption. Protect the recorder's local account and files. The access token protects the UI and investigation endpoints, and local CLI-compatible routes remain accessible on loopback. The recorder provides network diagnosis from one machine; it does not decrypt packets or modify network traffic.
 
 [Threat model](docs/threat-model.md) · [Capture ethics](docs/capture-ethics.md) · [Frequently asked questions](docs/faq.md)
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Dashboard returns 401 or requests a token | Retrieve the token from the matching database's `.token` file and use the local URL |
+| Dashboard returns 403 | Use a loopback address, such as `127.0.0.1`, and confirm the browser origin |
+| Address already in use | Check for a running LastGasp service or choose another loopback port with `--addr` |
+| Recorder shows no packet evidence | Capture must be enabled before the outage. Check the capture interface, permissions and whether the incident has closed |
+| Unknown layer | Required observations may be unavailable, a probe may be unconfigured, or recording may have been interrupted |
+| Slow writes or growing disk use | Check `status` storage metrics, free space and the size of the database and capture folder |
+| Old dashboard after a rebuild | Confirm the latest `web/dist` was embedded when building the executable, restart the correct binary and refresh the browser |
+| Bundle hash or format error | Keep the file for investigation and obtain an intact export from the recorder |
+
+For service errors, inspect `sudo journalctl -u lastgasp -n 50 --no-pager`. For more detailed recovery and configuration help, see [Troubleshooting](docs/troubleshooting.md).
 
 ## Development
 
@@ -175,6 +624,7 @@ From the repository root, run the Go tests and static checks.
 ```sh
 go test ./...
 go vet ./...
+gofmt -l ./cmd ./internal ./lab ./web ./tools
 ```
 
 To rebuild the embedded frontend, use Node.js 22 or newer.
@@ -192,7 +642,20 @@ Commit the updated `web/dist` assets with frontend changes. The CI workflow chec
 
 The recorder, diagnosis engine, evidence bundles and ABYSSAL UI are implemented. The [redesign CI run](https://github.com/THRABDOU/lastgasp/actions/runs/50484926984) passed, including the Linux verification jobs.
 
-The seven-day Pi and laptop soaks, desktop Wireshark validation, outside-tester evaluation and formal tagged release remain open. See the [verification log](docs/ui-redesign-log.md) for the current design and test coverage.
+The current development stage includes these outstanding limitations and release gates.
+
+| Area | Status |
+| --- | --- |
+| Automated CI | Green for the verified redesign and README updates |
+| Full browser inspection | Visual and accessibility acceptance across all supported layouts remains open |
+| Real hardware | Seven-day Pi and laptop soaks and physical network/service transitions remain open |
+| Evidence validation | Real desktop Wireshark and real IPv6/DHCPv6 redaction validation remain open |
+| Power-loss recovery | Durable capture ring, stronger transaction durability and exact downtime coverage reconstruction remain open |
+| Storage management | Planned automatic database retention and quota enforcement remain open |
+| Independent testers | Outside-tester installation and diagnosis evaluation remains open |
+| Publication | Final package contents and formal tagged release remain open |
+
+See the [verification log](docs/ui-redesign-log.md) for actual checks and the [release roadmap](docs/release-roadmap.md) for validation steps and release priorities.
 
 ## Documentation
 
@@ -205,6 +668,7 @@ The seven-day Pi and laptop soaks, desktop Wireshark validation, outside-tester 
 | [Threat model](docs/threat-model.md) | Security boundaries and local API |
 | [Capture ethics](docs/capture-ethics.md) | Safe use and responsible evidence sharing |
 | [Dependencies](docs/dependencies.md) | Third-party Go dependencies and license audit |
+| [Release roadmap](docs/release-roadmap.md) | Remaining acceptance gates, hardware test procedures and publication checklist |
 | [Contributing](CONTRIBUTING.md) | Development and fixture contributions |
 
 ## License

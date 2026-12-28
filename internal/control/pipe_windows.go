@@ -14,6 +14,10 @@ func DefaultEndpoint() string { return `\\.\pipe\LastGasp-Control` }
 func DesktopEndpoint() string { return DefaultEndpoint() }
 
 func Listen(path string) (net.Listener, error) {
+	return ListenForOperator(path, "")
+}
+
+func ListenForOperator(path, operator string) (net.Listener, error) {
 	if !strings.HasPrefix(path, `\\.\pipe\`) {
 		return nil, errors.New("control: expected a local named pipe")
 	}
@@ -23,7 +27,14 @@ func Listen(path string) (net.Listener, error) {
 	}
 	// The service account and local administrators are the only principals
 	// allowed to read dashboard credentials from this pipe.
-	acl := "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + user.User.Sid.String() + ")"
+	acl := "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + user.User.Sid.String() + ")"
+	if operator != "" {
+		sid, err := windows.StringToSid(operator)
+		if err != nil {
+			return nil, err
+		}
+		acl += "(A;;GRGW;;;" + sid.String() + ")"
+	}
 	return winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: acl})
 }
 

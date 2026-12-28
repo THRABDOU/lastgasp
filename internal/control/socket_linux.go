@@ -72,6 +72,13 @@ func Listen(path string) (net.Listener, error) {
 	return peerListener{l}, nil
 }
 
+func ListenForOperator(path, operator string) (net.Listener, error) {
+	if operator != "" {
+		return nil, errors.New("control: use the systemd socket group on Linux")
+	}
+	return Listen(path)
+}
+
 type peerListener struct{ net.Listener }
 
 func (l peerListener) Accept() (net.Conn, error) {

@@ -8,8 +8,9 @@ import (
 	"net"
 )
 
-func DefaultEndpoint() string { return "" }
-func DesktopEndpoint() string { return DefaultEndpoint() }
+func DefaultEndpoint() string                                       { return "" }
+func DesktopEndpoint() string                                       { return DefaultEndpoint() }
+func ListenForOperator(path, operator string) (net.Listener, error) { return Listen(path) }
 func Listen(string) (net.Listener, error) {
 	return nil, errors.New("control: unsupported platform")
 }

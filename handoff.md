@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. Linux desktop packaging is in CI. Hardware validation and interactive desktop checks remain open.
+Updated 2026-12-28. Windows service support and native adapter polling are implemented. Hardware validation and interactive desktop checks remain open.
 
 ## Start here
 
@@ -77,9 +77,15 @@ Install the matching amd64 recorder and desktop packages together. The desktop p
 
 Build with `LASTGASP_VERSION=0.7.0 sh packaging/linux/build.sh` on Linux with nFPM, GTK 3 and WebKitGTK 4.1 development headers. The window provides a fallback on desktops without a tray. Linux notifications use generic incident messages while the window is open. Verify clean installs, upgrades, removal and service access on real systems.
 
+## Windows recorder (v0.8)
+
+From an elevated terminal in a protected installation directory, use `lastgasp service install` followed by `lastgasp service start`. The service starts automatically at boot under the virtual account `NT SERVICE\LastGasp`. The installing user gets desktop access by default. Use `--operator SID` during installation to designate a different user. Commands include `service status`, `service stop` and `service remove`. Removal preserves the database in `%ProgramData%\LastGasp\data`.
+
+Windows polls IP Helper for adapters, the IPv4 route and resolver addresses. Gateway neighbor state and packet capture are unavailable. The service uses TCP and DNS without raw ICMP. The test suite exercises a live adapter snapshot and simulated service control. Verify a real SCM install and restart, permissions, sleep and network transitions on Windows hardware.
+
 ## Next backend changes
 
-Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, add the Windows recorder service and driver-free monitoring.
+Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, prepare the Windows installer and signed update checks.
 
 ## Development checks
 

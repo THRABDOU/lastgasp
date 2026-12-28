@@ -29,6 +29,10 @@ import (
 )
 
 func newServeCmd() *cobra.Command {
+	return serveCommand("", nil)
+}
+
+func serveCommand(operator string, ready func()) *cobra.Command {
 	var uiToken string
 	var localControl bool
 
@@ -139,7 +143,7 @@ func newServeCmd() *cobra.Command {
 					uiURL += "?token=" + url.QueryEscape(token)
 				}
 				if localControl {
-					pipe, err := control.Listen(control.DefaultEndpoint())
+					pipe, err := control.ListenForOperator(control.DefaultEndpoint(), operator)
 					if err != nil {
 						_ = d.Close()
 						ln.Close()
@@ -159,6 +163,9 @@ func newServeCmd() *cobra.Command {
 				}
 			}
 
+			if ready != nil {
+				ready()
+			}
 			if err := recorder.Run(cmd.Context(), d.Run, endpoints...); err != nil {
 				return &exitError{code: ExitUsage, err: fmt.Errorf("serve: %w", err)}
 			}

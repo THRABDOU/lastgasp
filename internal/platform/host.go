@@ -64,6 +64,9 @@ func Native() Host {
 		h.Capabilities.LocalTransport = "unix socket"
 	} else if runtime.GOOS == "windows" {
 		h.Capabilities.LocalTransport = "named pipe"
+		h.Capabilities.NetworkEvents = "IP Helper polling"
+		h.Capabilities.Lifecycle = "Windows uptime"
+		h.Capabilities.Service = "Windows Service"
 	}
 	return h
 }

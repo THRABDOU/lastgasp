@@ -19,7 +19,7 @@ These targets guide future development. Older phase documents retain their histo
 | v0.5 | Wails desktop prototype implemented | Verify packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
 | v0.6 | Guided settings and headless setup implemented | Verify first launch, permission denial, cancellation, rollback and headless equivalents. |
 | v0.7 | Linux desktop packaging implemented | Test DEB and RPM installation, launcher, systemd startup, notifications, tray fallback, upgrade and removal on clean systems. |
-| v0.8 | Windows recorder | Verify a Windows Service, interface changes, sleep, resume, diagnosis and replay on Windows hardware. Health monitoring works without a capture driver. |
+| v0.8 | Windows service and IP Helper monitoring implemented | Verify service installation, interface changes, sleep, resume, diagnosis and replay on Windows hardware. |
 | v0.9 | Windows distribution and updates | Test signed EXE or MSI installation on clean x64 systems. Verify startup, signed updates, rollback and uninstall on both platforms. |
 | v1.0 | Stable public release | Pass the release checks below. Publish verified downloads, checksums, supported configurations and limitations. |
 
@@ -111,7 +111,7 @@ Use shared validation for interactive and unattended deployments. Require admini
 
 ## Platform design
 
-The recorder reports host capabilities in status. Use `lastgasp serve --control` for desktop discovery. Linux checks the peer UID on a private Unix socket. Windows limits the named pipe to the recorder account, SYSTEM and administrators. The dashboard still requires its token. Windows foreground monitoring uses polling and reports packet capture as unsupported.
+The recorder reports host capabilities in status. Use `lastgasp serve --control` for desktop discovery. Linux checks the peer UID on a private Unix socket. Windows limits the named pipe to the recorder account, SYSTEM, administrators and the designated service operator. The dashboard still requires its token. Windows uses IP Helper polling and reports packet capture as unsupported.
 
 Evaluate Wails first. Verify WebView dependencies, packaged size, memory, keyboard accessibility and reduced motion on both platforms before committing to the framework. Run the desktop as the signed-in user. Keep required network privileges in the background service.
 

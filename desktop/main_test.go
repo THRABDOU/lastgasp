@@ -11,7 +11,7 @@ import (
 )
 
 func TestDesktopReconnect(t *testing.T) {
-	endpoint := filepath.Join(t.TempDir(), "control.sock")
+	endpoint := filepath.Join(t.TempDir(), "private", "control.sock")
 	if runtime.GOOS == "windows" {
 		endpoint = `\\.\pipe\lastgasp-test-` + filepath.Base(t.TempDir())
 	}

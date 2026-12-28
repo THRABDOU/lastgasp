@@ -12,7 +12,7 @@ import (
 )
 
 func TestControlHandshake(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "control.sock")
+	path := filepath.Join(t.TempDir(), "private", "control.sock")
 	if runtime.GOOS == "windows" {
 		path = `\\.\pipe\lastgasp-test-` + filepath.Base(t.TempDir()) + time.Now().Format("150405.000000")
 	} else if runtime.GOOS != "linux" {

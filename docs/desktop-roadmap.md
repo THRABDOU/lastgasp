@@ -17,7 +17,7 @@ These targets guide future development. Older phase documents retain their histo
 | v0.3 | [Rolling disk capture and recovery](#packet-storage-and-recovery) implemented | Verify bounded rotation, incident protection, restart and power loss on hardware. |
 | v0.4 | Portable service interfaces implemented | Verify Linux regressions and Windows capability reporting on hardware. |
 | v0.5 | Wails desktop prototype implemented | Verify packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
-| v0.6 | Guided setup and settings | Complete first run and change privacy, profiles and limits without a terminal. Verify permission denial, cancellation, rollback and headless equivalents. |
+| v0.6 | Guided settings and headless setup implemented | Verify first launch, permission denial, cancellation, rollback and headless equivalents. |
 | v0.7 | Linux distribution | Test DEB and RPM installation, launcher, systemd startup, notifications, tray fallback, upgrade and removal on clean systems. |
 | v0.8 | Windows recorder | Verify a Windows Service, interface changes, sleep, resume, diagnosis and replay on Windows hardware. Health monitoring works without a capture driver. |
 | v0.9 | Windows distribution and updates | Test signed EXE or MSI installation on clean x64 systems. Verify startup, signed updates, rollback and uninstall on both platforms. |
@@ -99,12 +99,12 @@ The recorder waits for the post-recovery capture period, cancels pending freezes
 
 **Next.** Test the policy on constrained hardware. Define expiry for protected evidence before enabling any automatic evidence removal. Store desktop preferences per user.
 
-Proposed CLI equivalents for the graphical controls
+CLI equivalents for the graphical controls
 
 ```text
 lastgasp setup
 lastgasp config preset balanced
-lastgasp storage estimate
+lastgasp storage estimate --bytes-per-second 1250000
 ```
 
 Use shared validation for interactive and unattended deployments. Require administrator authorization for machine-wide changes.

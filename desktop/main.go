@@ -19,6 +19,7 @@ import (
 
 func main() {
 	if err := wails.Run(&options.App{
+		Bind:  []any{&Settings{}},
 		Title: "LastGasp", Width: 1280, Height: 860, MinWidth: 720, MinHeight: 540,
 		AssetServer: &assetserver.Options{
 			Assets:  web.DistFS(),

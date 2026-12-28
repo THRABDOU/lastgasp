@@ -191,6 +191,30 @@ code,
   margin-top: 18px;
 }
 
+.settings fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  margin: 18px 0;
+}
+.settings legend { padding: 0 8px; color: var(--accent); }
+.settings .wide, .settings fieldset p { grid-column: 1 / -1; margin: 0; }
+.settings input:not([type="checkbox"]), .settings select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  color: var(--text);
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: var(--radius);
+  font: inherit;
+}
+.settings input[type="checkbox"] { accent-color: var(--accent); margin-right: 8px; }
+.settings pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .card h2 {
   margin: 0 0 14px;
   font-size: 13px;

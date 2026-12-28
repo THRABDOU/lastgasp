@@ -5,13 +5,15 @@ import { getStatus, type Status } from "./api";
 import Now from "./screens/Now";
 import TimelineScreen from "./screens/Timeline";
 import IncidentScreen from "./screens/Incident";
+import Settings from "./screens/Settings";
 
-type Route = { name: "now" } | { name: "timeline" } | { name: "incident"; id: string };
+type Route = { name: "now" } | { name: "timeline" } | { name: "settings" } | { name: "incident"; id: string };
 
 function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "");
   const [head, ...rest] = raw.split("/");
   if (head === "timeline") return { name: "timeline" };
+  if (desktop && head === "settings") return { name: "settings" };
   if (head === "incident" && rest.length > 0 && rest[0]) {
     let id = rest[0];
     try {
@@ -171,6 +173,7 @@ export default function App() {
           >
             Incident
           </a>
+          {desktop && <a href="#/settings" className={route.name === "settings" ? "active" : ""}>Settings</a>}
         </nav>
         <div className="topbar-right">
           <span role="status">
@@ -196,6 +199,7 @@ export default function App() {
         </div>
       </header>
       <main className="content">
+        {route.name === "settings" && <Settings />}
         {route.name === "now" && (
           <Now
             reconnect={() => setGeneration((g) => g + 1)}

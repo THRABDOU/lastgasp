@@ -145,7 +145,7 @@ func newStorageCmd() *cobra.Command {
 	f.BoolVar(&apply, "apply", false, "delete one batch of up to 512 eligible rows per table")
 	f.DurationVar(&rawAge, "raw-age", 0, "age limit for raw samples and events, e.g. 48h")
 	f.DurationVar(&rollupAge, "rollup-age", 0, "age limit for minute aggregates, e.g. 2160h")
-	cmd.AddCommand(cleanup, newStorageStatusCmd())
+	cmd.AddCommand(cleanup, newStorageStatusCmd(), newEstimateCmd())
 	return cmd
 }
 

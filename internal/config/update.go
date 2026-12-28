@@ -11,6 +11,10 @@ import (
 // Update validates the exact bytes to install and preserves the previous
 // working file. A failed write or rename leaves the original in place.
 func Update(path string, data []byte) error {
+	return update(path, data, nil)
+}
+
+func update(path string, data []byte, expected []byte) error {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("config: refusing to install an empty file")
 	}
@@ -43,6 +47,9 @@ func Update(path string, data []byte) error {
 		mode = 0644
 	}
 	old, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) && len(expected) > 0 {
+		return errors.New("config: settings changed during review")
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
@@ -54,6 +61,9 @@ func Update(path string, data []byte) error {
 		previous, err := readExisting(path)
 		if err != nil {
 			return err
+		}
+		if expected != nil && !bytes.Equal(expected, previous) {
+			return errors.New("config: settings changed during review")
 		}
 		if bytes.Equal(previous, data) {
 			return nil

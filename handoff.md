@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. The v0.5 desktop prototype builds on Windows. Linux hardware validation and interactive desktop checks remain open.
+Updated 2026-12-28. The v0.6 settings screen and CLI equivalents are implemented. Linux hardware validation and interactive desktop checks remain open.
 
 ## Start here
 
@@ -65,9 +65,15 @@ The [desktop module](desktop/main.go) embeds the browser dashboard. Start the re
 
 From `desktop/`, build with `go build -tags production -ldflags "-H windowsgui" .` on Windows with WebView2 or `go build -tags production,webkit2_41 .` on Linux with GTK 3 and WebKitGTK 4.1 development headers. Run `go test -tags production ./...` on Windows. The reconnect test rotates the recorder port and token. Verify native rendering, keyboard operation, downloads and memory on both platforms.
 
+## Guided settings (v0.6)
+
+Open Settings in the desktop to choose interfaces, TCP targets, DNS, capture mode and history limits. Review the generated TOML before saving. The machine file requires write permission. A stale preview fails under the update lock. Restore uses the last valid backup. Restart the service to load changes.
+
+Use `lastgasp setup` or `lastgasp config preset balanced` to preview. Add `--apply` to save. Capture requires `--mode minimal --consent` or explicit full capture consent. `lastgasp storage estimate --bytes-per-second 1250000` uses the saved rolling disk budget. Automatic service startup, alerts and hardware-based profile recommendations remain open.
+
 ## Next backend changes
 
-Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, implement guided setup and settings with the shared configuration validator. Decide on the Windows capture backend after testing driver-free monitoring and reviewing packaging rights.
+Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, package the Linux desktop and verify install and upgrade behavior. Decide on the Windows capture backend after testing driver-free monitoring and reviewing packaging rights.
 
 ## Development checks
 

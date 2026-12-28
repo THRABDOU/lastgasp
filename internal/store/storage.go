@@ -9,6 +9,11 @@ import (
 	"time"
 )
 
+// FreeSpace measures the volume containing an existing directory.
+func FreeSpace(dir string) (uint64, error) {
+	return freeBytes(dir)
+}
+
 // StorageStatus distinguishes SQLite's live pages from the space occupied by
 // its files. Deleted pages can be reused even if the file does not shrink.
 type StorageStatus struct {

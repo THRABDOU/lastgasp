@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lanpus/lastgasp/internal/event"
+	"github.com/lanpus/lastgasp/internal/platform"
 	"github.com/lanpus/lastgasp/internal/stats"
 	"github.com/lanpus/lastgasp/internal/store"
 )
@@ -108,6 +109,7 @@ type DetectorStatus struct {
 // Status is the complete JSON snapshot of the daemon or, when the daemon is
 // not reachable, of the stored database.
 type Status struct {
+	Capabilities    *platform.Capabilities   `json:"capabilities,omitempty"`
 	Schema          string                   `json:"schema"`
 	Source          string                   `json:"source"` // daemon | db | none
 	Version         string                   `json:"version,omitempty"`
@@ -167,6 +169,7 @@ func (d *Daemon) Status(ctx context.Context) Status {
 	d.mu.RLock()
 	startedAt := d.startedAt
 	st := Status{
+		Capabilities:  &d.opts.Host.Capabilities,
 		Schema:        StatusSchema,
 		Source:        "daemon",
 		Version:       d.opts.Version,
@@ -204,6 +207,9 @@ func (d *Daemon) Status(ctx context.Context) Status {
 	}
 	if d.snapshotErr != "" {
 		st.Notes = append(st.Notes, "host snapshot failed: "+d.snapshotErr)
+	}
+	if d.snap.Partial {
+		st.Notes = append(st.Notes, d.snap.Notes...)
 	}
 	// Probe counters for every configured layer, even before the first cycle.
 	layers := []event.Layer{event.LayerGateway, event.LayerInternet, event.LayerDNS}

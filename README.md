@@ -313,6 +313,8 @@ Replace the targets with endpoints that make sense for the network you are troub
 | `--capture-profile` | `minimal` | Select the capture profile |
 | `--capture-ring-bytes` | `67108864` (64 MiB) | Packet ring byte limit |
 | `--capture-ring-age` | `10m` | Maximum RAM ring age |
+| `--capture-after` | `2m` | Follow-up period after incident closure before saving evidence |
+| `--control` | Off | Allow the local desktop client to discover the dashboard through a private socket or named pipe. Requires the UI. |
 | `--capture-disk-bytes` | `0` (off) | Optional rolling pcapng budget in bytes |
 | `--capture-segment-bytes` | Up to 16 MiB | Maximum size of one rolling segment in bytes |
 | `--capture-dir` | `evidence/` next to the DB | Location of frozen pcapng files |

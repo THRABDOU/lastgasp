@@ -20,6 +20,7 @@ served from the binary and never fetched from a CDN.
 
 | Module | Version | License |
 | --- | --- | --- |
+| `github.com/Microsoft/go-winio` | v0.6.4 | MIT |
 | `github.com/cpuguy83/go-md2man/v2` | v2.0.6 | MIT |
 | `github.com/dustin/go-humanize` | v1.1.0 | MIT |
 | `github.com/google/go-cmp` | v0.7.0 | BSD-3-Clause |
@@ -39,6 +40,7 @@ served from the binary and never fetched from a CDN.
 | `github.com/pelletier/go-toml/v2` | v2.4.3 | MIT |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |
 | `github.com/russross/blackfriday/v2` | v2.1.0 | BSD-2-Clause |
+| `github.com/sirupsen/logrus` | v1.10.2 | MIT |
 | `github.com/spf13/cobra` | v1.10.2 | Apache-2.0 |
 | `github.com/spf13/pflag` | v1.0.9 | BSD-3-Clause |
 | `github.com/vishvananda/netlink` | v1.3.1 | Apache-2.0 |

@@ -3,6 +3,7 @@ module github.com/lanpus/lastgasp
 go 1.27.5
 
 require (
+	github.com/Microsoft/go-winio v0.6.4
 	github.com/google/gopacket v1.1.19
 	github.com/mdlayher/wifi v0.10.0
 	github.com/miekg/dns v1.1.74

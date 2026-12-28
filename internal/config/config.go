@@ -9,8 +9,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +17,7 @@ import (
 
 	"github.com/lanpus/lastgasp/internal/capture"
 	"github.com/lanpus/lastgasp/internal/daemon"
+	"github.com/lanpus/lastgasp/internal/platform"
 	"github.com/lanpus/lastgasp/internal/store"
 )
 
@@ -49,6 +48,7 @@ type Settings struct {
 	CaptureDir       string     `toml:"capture_dir"`
 	RingBytes        Bytes      `toml:"capture_ring_bytes"`
 	RingAge          Duration   `toml:"capture_ring_age"`
+	CaptureAfter     Duration   `toml:"capture_after"`
 	RollingDisk      Bytes      `toml:"rolling_disk,omitempty"`
 	SegmentSize      Bytes      `toml:"segment_size,omitempty"`
 	NoUI             bool       `toml:"no_ui"`
@@ -101,18 +101,12 @@ func Defaults() Settings {
 		CaptureProfile:   o.Capture.Profile.String(),
 		RingBytes:        Bytes(o.Capture.RingBytes),
 		RingAge:          Duration(o.Capture.RingAge),
+		CaptureAfter:     Duration(o.Capture.After),
 	}
 }
 
 func DefaultPath() string {
-	if runtime.GOOS == "windows" {
-		base := os.Getenv("ProgramData")
-		if base == "" {
-			base = `C:\ProgramData`
-		}
-		return filepath.Join(base, "LastGasp", "config.toml")
-	}
-	return "/etc/lastgasp/config.toml"
+	return platform.ConfigPath()
 }
 
 // Load treats an absent default file as an empty configuration. An explicit
@@ -271,6 +265,7 @@ func (s Settings) DaemonOptions() (daemon.Options, error) {
 		{"internet_interval", int64(s.InternetInterval)}, {"dns_interval", int64(s.DNSInterval)},
 		{"app_interval", int64(s.AppInterval)}, {"monitor_interval", int64(s.MonitorInterval)},
 		{"capture_ring_bytes", int64(s.RingBytes)}, {"capture_ring_age", int64(s.RingAge)},
+		{"capture_after", int64(s.CaptureAfter)},
 	} {
 		if setting.value <= 0 {
 			return opts, fmt.Errorf("config: %s must be positive", setting.name)
@@ -301,6 +296,7 @@ func (s Settings) DaemonOptions() (daemon.Options, error) {
 			EvidenceDir:  s.CaptureDir,
 			RingBytes:    int64(s.RingBytes),
 			RingAge:      time.Duration(s.RingAge),
+			After:        time.Duration(s.CaptureAfter),
 			DiskBytes:    int64(s.RollingDisk),
 			SegmentBytes: int64(s.SegmentSize),
 		},

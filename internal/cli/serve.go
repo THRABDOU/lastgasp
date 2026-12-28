@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -21,14 +20,17 @@ import (
 	"github.com/lanpus/lastgasp/internal/api"
 	"github.com/lanpus/lastgasp/internal/bundle"
 	"github.com/lanpus/lastgasp/internal/capture"
+	"github.com/lanpus/lastgasp/internal/control"
 	"github.com/lanpus/lastgasp/internal/daemon"
-	"github.com/lanpus/lastgasp/internal/priv"
+	"github.com/lanpus/lastgasp/internal/platform"
+	"github.com/lanpus/lastgasp/internal/recorder"
 	"github.com/lanpus/lastgasp/internal/version"
 	"github.com/lanpus/lastgasp/web"
 )
 
 func newServeCmd() *cobra.Command {
 	var uiToken string
+	var localControl bool
 
 	cmd := &cobra.Command{
 		Use:   "serve",
@@ -57,6 +59,9 @@ func newServeCmd() *cobra.Command {
 			if uiToken != "" && strings.TrimSpace(uiToken) == "" {
 				return &exitError{code: ExitUsage, err: errors.New("--ui-token is blank")}
 			}
+			if localControl && settings.NoUI {
+				return &exitError{code: ExitUsage, err: errors.New("--control requires the dashboard")}
+			}
 			if settings.CapturePromisc {
 				fmt.Fprintln(cmd.ErrOrStderr(),
 					"lastgasp: promiscuous mode is on: every frame on the wire is captured, not only this machine's traffic.")
@@ -74,24 +79,25 @@ func newServeCmd() *cobra.Command {
 			if err != nil {
 				return &exitError{code: ExitUsage, err: fmt.Errorf("serve: listen on %s: %w", settings.Addr, err)}
 			}
-			pinger := priv.NewPinger()
-			if closer, ok := pinger.(io.Closer); ok {
-				defer closer.Close()
+			host := platform.Native()
+			opts.Host = &host
+			if !opts.NoICMP {
+				opts.Pinger = host.NewPinger()
+				if closer, ok := opts.Pinger.(io.Closer); ok {
+					defer closer.Close()
+				}
 			}
 			opts.Version = version.Version
-			opts.Pinger = pinger
 			d, err := daemon.New(opts)
 			if err != nil {
 				ln.Close()
 				return &exitError{code: ExitUsage, err: fmt.Errorf("serve: %w", err)}
 			}
 
-			ctx, cancel := context.WithCancel(cmd.Context())
-			defer cancel()
-
 			handler := api.Handler(d)
 			uiURL := ""
 			generated := false
+			var endpoints []recorder.Endpoint
 			if !settings.NoUI {
 				token, gen, err := ensureUIToken(d.DBPath(), uiToken)
 				if err != nil {
@@ -132,15 +138,17 @@ func newServeCmd() *cobra.Command {
 				if isTerminal(cmd.ErrOrStderr()) {
 					uiURL += "?token=" + url.QueryEscape(token)
 				}
+				if localControl {
+					pipe, err := control.Listen(control.DefaultEndpoint())
+					if err != nil {
+						_ = d.Close()
+						ln.Close()
+						return &exitError{code: ExitUsage, err: fmt.Errorf("serve: local control: %w", err)}
+					}
+					endpoints = append(endpoints, recorder.Endpoint{Listener: pipe, Handler: control.Handler(ln.Addr().String(), token)})
+				}
 			}
-
-			srv := &http.Server{
-				Handler:           handler,
-				ReadHeaderTimeout: 5 * time.Second,
-				ReadTimeout:       10 * time.Second,
-				WriteTimeout:      15 * time.Second,
-				IdleTimeout:       60 * time.Second,
-			}
+			endpoints = append(endpoints, recorder.Endpoint{Listener: ln, Handler: handler})
 
 			if settings.NoUI {
 				fmt.Fprintf(cmd.ErrOrStderr(), "lastgasp serve %s: api http://%s, db %s\n", version.Version, ln.Addr(), d.DBPath())
@@ -151,50 +159,15 @@ func newServeCmd() *cobra.Command {
 				}
 			}
 
-			runCh := make(chan error, 1)
-			srvCh := make(chan error, 1)
-			go func() { runCh <- d.Run(ctx) }()
-			go func() {
-				if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-					srvCh <- err
-					return
-				}
-				srvCh <- nil
-			}()
-
-			var runErr, srvErr error
-			runDone, srvDone := false, false
-			select {
-			case <-ctx.Done():
-				// Interrupt or SIGTERM: shut down gracefully below.
-			case runErr = <-runCh:
-				runDone = true
-				cancel()
-			case srvErr = <-srvCh:
-				srvDone = true
-				cancel()
-			}
-
-			shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
-			_ = srv.Shutdown(shutCtx)
-			shutCancel()
-			if !runDone {
-				runErr = <-runCh
-			}
-			if !srvDone {
-				srvErr = <-srvCh
-			}
-			if srvErr != nil {
-				return &exitError{code: ExitUsage, err: fmt.Errorf("serve: api: %w", srvErr)}
-			}
-			if runErr != nil && !errors.Is(runErr, context.Canceled) {
-				return &exitError{code: ExitUsage, err: fmt.Errorf("serve: %w", runErr)}
+			if err := recorder.Run(cmd.Context(), d.Run, endpoints...); err != nil {
+				return &exitError{code: ExitUsage, err: fmt.Errorf("serve: %w", err)}
 			}
 			return nil
 		},
 	}
 
 	f := cmd.Flags()
+	f.BoolVar(&localControl, "control", false, "allow the local desktop app to connect through an authenticated OS endpoint")
 	addSettingsFlags(f)
 	f.StringVar(&uiToken, "ui-token", "", "token for the web UI and the token-protected API routes (default: reuse or create <db>.token)")
 	return cmd

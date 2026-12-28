@@ -15,7 +15,7 @@ These targets guide future development. Older phase documents retain their histo
 | v0.1 | Linux baseline | Record results against the existing [release checks](release-roadmap.md). Document unresolved limits in any preview. Track open durability work in v0.2–0.3. |
 | v0.2 | [Live Timeline](#live-timeline), [shared configuration, atomic updates and retention](#configuration-and-administration) implemented. | Verify service access, retention and low-space behavior on Linux hardware. |
 | v0.3 | [Rolling disk capture and recovery](#packet-storage-and-recovery) implemented | Verify bounded rotation, incident protection, restart and power loss on hardware. |
-| v0.4 | Portable service interfaces | Isolate OS monitoring, lifecycle, capture, paths and local communication. Linux passes regressions. Windows builds and reports unsupported capabilities accurately. |
+| v0.4 | Portable service interfaces implemented | Verify Linux regressions and Windows capability reporting on hardware. |
 | v0.5 | Desktop shell | Prototype Wails with ABYSSAL and MEDUSA. Demonstrate packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
 | v0.6 | Guided setup and settings | Complete first run and change privacy, profiles and limits without a terminal. Verify permission denial, cancellation, rollback and headless equivalents. |
 | v0.7 | Linux distribution | Test DEB and RPM installation, launcher, systemd startup, notifications, tray fallback, upgrade and removal on clean systems. |
@@ -110,6 +110,8 @@ lastgasp storage estimate
 Use shared validation for interactive and unattended deployments. Require administrator authorization for machine-wide changes.
 
 ## Platform design
+
+The recorder reports host capabilities in status. Use `lastgasp serve --control` for desktop discovery. Linux checks the peer UID on a private Unix socket. Windows limits the named pipe to the recorder account, SYSTEM and administrators. The dashboard still requires its token. Windows foreground monitoring uses polling and reports packet capture as unsupported.
 
 Evaluate Wails first. Verify WebView dependencies, packaged size, memory, keyboard accessibility and reduced motion on both platforms before committing to the framework. Run the desktop as the signed-in user. Keep required network privileges in the background service.
 

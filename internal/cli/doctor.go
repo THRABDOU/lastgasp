@@ -10,10 +10,9 @@ import (
 
 	"github.com/lanpus/lastgasp/internal/doctor"
 	"github.com/lanpus/lastgasp/internal/event"
-	"github.com/lanpus/lastgasp/internal/priv"
+	"github.com/lanpus/lastgasp/internal/platform"
 	"github.com/lanpus/lastgasp/internal/probe"
 	"github.com/lanpus/lastgasp/internal/version"
-	"github.com/lanpus/lastgasp/internal/watch"
 )
 
 func newDoctorCmd() *cobra.Command {
@@ -41,6 +40,7 @@ func newDoctorCmd() *cobra.Command {
 					return &exitError{code: ExitUsage, err: fmt.Errorf("invalid --target %q: want host:port", t)}
 				}
 			}
+			host := platform.Native()
 			opts := doctor.Options{
 				Iface:           iface,
 				Timeout:         timeout,
@@ -49,8 +49,13 @@ func newDoctorCmd() *cobra.Command {
 				DNSName:         dnsName,
 				NoICMP:          noICMP,
 				Clock:           event.Real{},
-				Snapshotter:     watch.SnapshotterFunc(watch.SnapshotNow),
-				Pinger:          priv.NewPinger(),
+				Snapshotter:     host.Snapshotter,
+			}
+			if !noICMP {
+				opts.Pinger = host.NewPinger()
+				if closer, ok := opts.Pinger.(interface{ Close() error }); ok {
+					defer closer.Close()
+				}
 			}
 			report, err := doctor.Run(cmd.Context(), opts)
 			if err != nil {

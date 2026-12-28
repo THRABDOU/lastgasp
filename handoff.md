@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. The v0.3 rolling disk writer and restart recovery are implemented. Linux hardware validation remains open for v0.2 and v0.3.
+Updated 2026-12-28. The v0.4 host adapters and local control protocol are implemented. Linux hardware validation remains open.
 
 ## Start here
 
@@ -55,9 +55,13 @@ The [disk writer](internal/capture/disk.go) accepts filtered frames through a qu
 
 The full Go suite and `go vet` passed on Windows amd64. The Linux amd64 build passed. Tests used synthetic frames and temporary databases to verify rotation, a torn packet tail, queue overflow, protected segments, recovery of evicted packets and restart with an unfinished incident.
 
+## Portable recorder (v0.4)
+
+The host adapter supplies snapshots, events, lifecycle, capture and ICMP. The recorder owns the dashboard and optional local control listener together. Desktop discovery requires `serve --control` and a matching local identity. The Windows test suite covers the named pipe. The Linux lab uses a three-second `--capture-after` interval and checks the evidence end time. Production defaults to two minutes.
+
 ## Next backend changes
 
-Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. The next development target is v0.4 portable monitoring, capture and service interfaces. Prototype Wails after OS boundaries are isolated. Decide on the Windows capture backend after testing driver-free monitoring and reviewing packaging rights.
+Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, prototype the Wails desktop using the local control protocol. Decide on the Windows capture backend after testing driver-free monitoring and reviewing packaging rights.
 
 ## Development checks
 

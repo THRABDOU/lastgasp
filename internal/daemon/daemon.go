@@ -17,6 +17,7 @@ import (
 
 	"github.com/lanpus/lastgasp/internal/detect"
 	"github.com/lanpus/lastgasp/internal/event"
+	"github.com/lanpus/lastgasp/internal/platform"
 	"github.com/lanpus/lastgasp/internal/probe"
 	"github.com/lanpus/lastgasp/internal/schedule"
 	"github.com/lanpus/lastgasp/internal/stats"
@@ -28,6 +29,7 @@ import (
 // the only required field is nothing at all; DBPath defaults to the platform
 // data path. Probe functions and Pinger are injectable for tests.
 type Options struct {
+	Host    *platform.Host
 	DBPath  string
 	Version string
 	Iface   string // test this interface instead of the default-route one
@@ -140,14 +142,18 @@ func (o *Options) applyDefaults() {
 	if o.DNSProbe == nil {
 		o.DNSProbe = probe.DNS
 	}
+	if o.Host == nil {
+		host := platform.Native()
+		o.Host = &host
+	}
 	if o.Snapshotter == nil {
-		o.Snapshotter = watch.SnapshotterFunc(watch.SnapshotNow)
+		o.Snapshotter = o.Host.Snapshotter
 	}
 	if o.Watcher == nil {
-		o.Watcher = watch.DefaultWatcher()
+		o.Watcher = o.Host.Watcher
 	}
 	if o.Lifecycle == nil {
-		o.Lifecycle = watch.WatchLifecycle
+		o.Lifecycle = o.Host.Lifecycle
 	}
 }
 

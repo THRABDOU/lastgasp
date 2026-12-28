@@ -13,7 +13,7 @@ import (
 
 	"github.com/lanpus/lastgasp/internal/capture"
 	"github.com/lanpus/lastgasp/internal/event"
-	"github.com/lanpus/lastgasp/internal/priv"
+	"github.com/lanpus/lastgasp/internal/platform"
 	"github.com/lanpus/lastgasp/internal/store"
 )
 
@@ -86,14 +86,7 @@ func (c CaptureConfig) withDefaults(dbPath string) CaptureConfig {
 
 // CaptureSource yields raw frames. The real source is the privileged packet
 // socket; a test can inject its own.
-type CaptureSource interface {
-	// Read returns the next frame and the time it was captured.
-	Read() ([]byte, time.Time, error)
-	// Close stops the source.
-	Close() error
-	// Iface returns the interface the frames come from.
-	Iface() string
-}
+type CaptureSource = platform.FrameSource
 
 // CaptureStatus reports what the flight recorder is doing. A capture that
 // silently fails is worse than no capture, so its state is always visible.
@@ -241,7 +234,7 @@ func (d *Daemon) runCapture(ctx context.Context, src CaptureSource) {
 			if ctx.Err() != nil || errors.Is(err, os.ErrClosed) {
 				break
 			}
-			if errors.Is(err, priv.ErrNoPacket) {
+			if errors.Is(err, platform.ErrNoPacket) {
 				// The socket read timed out: a normal way to notice that
 				// the daemon wants to stop. Look at the context and retry.
 				continue
@@ -267,6 +260,9 @@ func (d *Daemon) runCapture(ctx context.Context, src CaptureSource) {
 // openCaptureSocket waits for the active interface and opens the packet
 // socket on it.
 func (d *Daemon) openCaptureSocket(ctx context.Context) (CaptureSource, error) {
+	if d.opts.Host.Capabilities.Capture == "unsupported" {
+		return nil, errors.New("capture: packet capture is unavailable on this platform")
+	}
 	iface := d.capture.cfg.Interface
 	for iface == "" {
 		d.mu.RLock()
@@ -281,7 +277,7 @@ func (d *Daemon) openCaptureSocket(ctx context.Context) (CaptureSource, error) {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	sock, err := priv.OpenCapture(iface, d.capture.cfg.Promiscuous)
+	sock, err := d.opts.Host.OpenCapture(iface, d.capture.cfg.Promiscuous)
 	if err != nil {
 		return nil, fmt.Errorf("capture: %w", err)
 	}

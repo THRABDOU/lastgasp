@@ -36,6 +36,7 @@ func TestLabCaptureFlightRecorder(t *testing.T) {
 		"--capture-profile", "minimal",
 		"--capture-dir", evDir,
 		"--capture-ring-bytes", "4194304",
+		"--capture-after", "3s",
 	)
 	t.Logf("serve API at %s, capture evidence in %s", p.api, evDir)
 
@@ -122,6 +123,9 @@ func TestLabCaptureFlightRecorder(t *testing.T) {
 		t.Fatalf("evidence rows for %s = %d, want 1: %+v", inc.ID, len(rows), rows)
 	}
 	ev := rows[0]
+	if !ev.To.Equal(closed.ClosedAt.Add(3 * time.Second)) {
+		t.Fatalf("expected the full follow-up period after closure, got %s to %s", closed.ClosedAt, ev.To)
+	}
 	if ev.Kind != store.EvidenceCapture || ev.SHA256 == "" || ev.Bytes == 0 || ev.Packets == 0 {
 		t.Fatalf("evidence row looks incomplete: %+v", ev)
 	}

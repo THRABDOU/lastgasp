@@ -20,7 +20,7 @@ These targets guide future development. Older phase documents retain their histo
 | v0.6 | Guided settings and headless setup implemented | Verify first launch, permission denial, cancellation, rollback and headless equivalents. |
 | v0.7 | Linux desktop packaging implemented | Test DEB and RPM installation, launcher, systemd startup, notifications, tray fallback, upgrade and removal on clean systems. |
 | v0.8 | Windows service and IP Helper monitoring implemented | Verify service installation, interface changes, sleep, resume, diagnosis and replay on Windows hardware. |
-| v0.9 | Windows distribution and updates | Test signed EXE or MSI installation on clean x64 systems. Verify startup, signed updates, rollback and uninstall on both platforms. |
+| v0.9 | Windows installer and offline update verification implemented | Test signed EXE installation on clean x64 systems. Verify startup, signed updates, rollback and uninstall on both platforms. |
 | v1.0 | Stable public release | Pass the release checks below. Publish verified downloads, checksums, supported configurations and limitations. |
 
 ## Live Timeline

@@ -61,6 +61,7 @@ func NewRoot() *cobra.Command {
 	root.AddCommand(newInstallCmd())
 	root.AddCommand(newUninstallCmd())
 	root.AddCommand(newVersionCmd())
+	root.AddCommand(newUpdateCmd())
 	addPlatformCommands(root)
 	return root
 }

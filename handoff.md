@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. Windows service support and native adapter polling are implemented. Hardware validation and interactive desktop checks remain open.
+Updated 2026-12-28. The Windows installer and offline update verifier are implemented. Signing, hardware validation and interactive desktop checks remain open.
 
 ## Start here
 
@@ -83,9 +83,15 @@ From an elevated terminal in a protected installation directory, use `lastgasp s
 
 Windows polls IP Helper for adapters, the IPv4 route and resolver addresses. Gateway neighbor state and packet capture are unavailable. The service uses TCP and DNS without raw ICMP. The test suite exercises a live adapter snapshot and simulated service control. Verify a real SCM install and restart, permissions, sleep and network transitions on Windows hardware.
 
+## Windows packaging and updates (v0.9)
+
+Build with Inno Setup 6 and the Windows SDK using `packaging/windows/build.ps1 -Version 0.9.0`. Supply the certificate thumbprint in `LASTGASP_CERT_THUMBPRINT` and the 32-byte Ed25519 public key as hex in `LASTGASP_UPDATE_KEY`. The GitHub release workflow reads the public key from the repository variable of the same name. CI uses an unsigned test installer on a disposable Windows runner.
+
+Use `lastgasp update verify ARTIFACT --manifest update.json --signature update.json.sig` before a manual upgrade. The manifest contains `schema` set to `lastgasp.update.v1`, `version` with a leading v, `os`, `arch`, `file` and the lowercase `sha256`. Sign the exact JSON bytes offline with the release key. The detached signature is 64 raw bytes. Use `--rollback` only for an explicitly selected older release. Keep the previous trusted package and back up history before changing versions.
+
 ## Next backend changes
 
-Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, prepare the Windows installer and signed update checks.
+Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Complete the release checks before tagging v1.0.
 
 ## Development checks
 

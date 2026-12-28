@@ -28,6 +28,7 @@ builds:
       - -X github.com/lanpus/lastgasp/internal/version.Version={{.Version}}
       - -X github.com/lanpus/lastgasp/internal/version.Commit={{.ShortCommit}}
       - -X github.com/lanpus/lastgasp/internal/version.Date={{.CommitDate}}
+      - -X github.com/lanpus/lastgasp/internal/update.PublicKey={{ index .Env "LASTGASP_UPDATE_KEY" }}
 
 archives:
   - id: tarballs

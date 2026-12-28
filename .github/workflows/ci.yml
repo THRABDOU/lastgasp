@@ -122,6 +122,51 @@ jobs:
             dist/lastgasp-desktop*.deb
             dist/lastgasp-desktop*.rpm
 
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - name: Build and test the unsigned installer on the disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and
+              -not (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
+          }
+          go test -count=1 ./internal/cli ./internal/watch ./internal/control ./internal/update
+          if ($LASTEXITCODE) { throw 'Windows tests failed' }
+          ./packaging/windows/build.ps1 -Version 0.9.0 -UnsignedTest
+          $app = Join-Path $env:ProgramFiles 'LastGasp'
+          $db = Join-Path $env:ProgramData 'LastGasp\data\lastgasp.db'
+          $setup = Resolve-Path dist/lastgasp-0.9.0-windows-amd64.exe
+          $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          try {
+            foreach ($operation in 'install','upgrade') {
+              Write-Host "Testing $operation"
+              $result = Start-Process $setup -ArgumentList $flags -Wait -PassThru
+              if ($result.ExitCode -ne 0) { throw "$operation failed" }
+              if ((Get-Service LastGasp).Status -ne 'Running') { throw 'Recorder did not start' }
+              if (-not (Test-Path $db)) { throw 'Missing recorder database' }
+              if (-not (Test-Path "$app\lastgasp-desktop.exe")) { throw 'Missing desktop' }
+            }
+          } finally {
+            if (Test-Path "$app\unins000.exe") {
+              $result = Start-Process "$app\unins000.exe" -ArgumentList $flags -Wait -PassThru
+              if ($result.ExitCode -ne 0) { throw 'Removal failed' }
+            }
+          }
+          if (Get-Service LastGasp -ErrorAction SilentlyContinue) { throw 'Service still installed' }
+          if (-not (Test-Path $db)) { throw 'Removal lost history' }
+
   lab:
     name: linux network-namespace lab
     runs-on: ubuntu-latest

@@ -1,0 +1,31 @@
+[Unit]
+Description=LastGasp network recorder
+Requires=lastgasp.socket
+After=lastgasp.socket network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/lastgasp serve --control
+DynamicUser=yes
+User=lastgasp-recorder
+StateDirectory=lastgasp
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6 AF_PACKET
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=CAP_NET_RAW
+AmbientCapabilities=CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

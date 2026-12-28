@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. The v0.6 settings screen and CLI equivalents are implemented. Linux hardware validation and interactive desktop checks remain open.
+Updated 2026-12-28. Linux desktop packaging is in CI. Hardware validation and interactive desktop checks remain open.
 
 ## Start here
 
@@ -71,9 +71,15 @@ Open Settings in the desktop to choose interfaces, TCP targets, DNS, capture mod
 
 Use `lastgasp setup` or `lastgasp config preset balanced` to preview. Add `--apply` to save. Capture requires `--mode minimal --consent` or explicit full capture consent. `lastgasp storage estimate --bytes-per-second 1250000` uses the saved rolling disk budget. Automatic service startup, alerts and hardware-based profile recommendations remain open.
 
+## Linux packaging (v0.7)
+
+Install the matching amd64 recorder and desktop packages together. The desktop package supplies a launcher and systemd units. Add authorized operators to the `lastgasp` group and sign in again. Enable the recorder with `sudo systemctl enable --now lastgasp.service`. The socket grants group members access to incident data. The private foreground socket takes priority. Removal preserves settings and history.
+
+Build with `LASTGASP_VERSION=0.7.0 sh packaging/linux/build.sh` on Linux with nFPM, GTK 3 and WebKitGTK 4.1 development headers. The window provides a fallback on desktops without a tray. Linux notifications use generic incident messages while the window is open. Verify clean installs, upgrades, removal and service access on real systems.
+
 ## Next backend changes
 
-Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, package the Linux desktop and verify install and upgrade behavior. Decide on the Windows capture backend after testing driver-free monitoring and reviewing packaging rights.
+Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, add the Windows recorder service and driver-free monitoring.
 
 ## Development checks
 

@@ -1,0 +1,29 @@
+name: lastgasp-desktop
+arch: amd64
+platform: linux
+version: ${LASTGASP_VERSION}
+maintainer: LastGasp
+description: Desktop network recorder and incident viewer
+license: Apache-2.0
+depends:
+  - lastgasp
+  - systemd
+overrides:
+  deb:
+    depends: [lastgasp, systemd, libwebkit2gtk-4.1-0, libnotify-bin]
+  rpm:
+    depends: [lastgasp, systemd, webkit2gtk4.1, libnotify]
+contents:
+  - src: dist/lastgasp-desktop
+    dst: /usr/bin/lastgasp-desktop
+    file_info:
+      mode: 0755
+  - src: packaging/linux/lastgasp.desktop
+    dst: /usr/share/applications/lastgasp.desktop
+  - src: packaging/linux/lastgasp.service
+    dst: /usr/lib/systemd/system/lastgasp.service
+  - src: packaging/linux/lastgasp.socket
+    dst: /usr/lib/systemd/system/lastgasp.socket
+scripts:
+  postinstall: packaging/linux/postinstall.sh
+  preremove: packaging/linux/preremove.sh

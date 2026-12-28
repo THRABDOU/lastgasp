@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LastGasp
+Comment=Inspect network outages and replay incidents
+Exec=/usr/bin/lastgasp-desktop
+Icon=network-workgroup
+Terminal=false
+Categories=Network;Monitor;

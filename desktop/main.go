@@ -23,7 +23,7 @@ func main() {
 		Title: "LastGasp", Width: 1280, Height: 860, MinWidth: 720, MinHeight: 540,
 		AssetServer: &assetserver.Options{
 			Assets:  web.DistFS(),
-			Handler: dashboard{endpoint: control.DefaultEndpoint()},
+			Handler: dashboard{alerts: &alerts{}},
 			Middleware: func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
@@ -39,6 +39,7 @@ func main() {
 
 type dashboard struct {
 	endpoint string
+	alerts   *alerts
 }
 
 var client = &http.Client{
@@ -58,7 +59,11 @@ func (d dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	info, err := control.Connect(ctx, d.endpoint)
+	endpoint := d.endpoint
+	if endpoint == "" {
+		endpoint = control.DesktopEndpoint()
+	}
+	info, err := control.Connect(ctx, endpoint)
 	if err != nil {
 		http.Error(w, "Recorder unavailable", http.StatusServiceUnavailable)
 		return
@@ -89,5 +94,9 @@ func (d dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
+	if d.alerts != nil && r.URL.Path == "/v1/status" && resp.StatusCode == http.StatusOK {
+		d.alerts.observe(w, resp.Body)
+		return
+	}
 	_, _ = io.Copy(w, resp.Body)
 }

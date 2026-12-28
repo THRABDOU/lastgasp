@@ -9,6 +9,7 @@ import (
 )
 
 func DefaultEndpoint() string { return "" }
+func DesktopEndpoint() string { return DefaultEndpoint() }
 func Listen(string) (net.Listener, error) {
 	return nil, errors.New("control: unsupported platform")
 }

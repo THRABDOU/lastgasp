@@ -98,6 +98,29 @@ jobs:
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - run: go test -tags production,webkit2_41 ./...
       - run: go build -tags production,webkit2_41 .
+      - name: Build and inspect desktop packages
+        if: runner.os == 'Linux'
+        working-directory: .
+        env:
+          LASTGASP_VERSION: 0.7.0
+        run: |
+          set -eu
+          sudo apt-get install -y rpm desktop-file-utils
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          desktop-file-validate packaging/linux/lastgasp.desktop
+          sh packaging/linux/build.sh
+          dpkg-deb -x dist/lastgasp-desktop*.deb "$RUNNER_TEMP/content"
+          test -x "$RUNNER_TEMP/content/usr/bin/lastgasp-desktop"
+          rpm -qpl dist/lastgasp-desktop*.rpm | grep -Fx /usr/lib/systemd/system/lastgasp.socket
+          for hook in packaging/linux/*install.sh packaging/linux/*remove.sh; do sh -n "$hook"; done
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: desktop-linux-amd64
+          path: |
+            dist/lastgasp-desktop*.deb
+            dist/lastgasp-desktop*.rpm
 
   lab:
     name: linux network-namespace lab

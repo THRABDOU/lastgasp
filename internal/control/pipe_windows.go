@@ -11,6 +11,7 @@ import (
 )
 
 func DefaultEndpoint() string { return `\\.\pipe\LastGasp-Control` }
+func DesktopEndpoint() string { return DefaultEndpoint() }
 
 func Listen(path string) (net.Listener, error) {
 	if !strings.HasPrefix(path, `\\.\pipe\`) {

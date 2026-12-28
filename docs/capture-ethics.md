@@ -43,10 +43,15 @@ prints a warning. Do not use it on a network you do not own or administer.
 - **Rolling ring:** in memory, default 64 MiB or 10 minutes, whichever comes
   first. Older packets are evicted continuously; overflow is counted and never
   blocks the network path.
+- **Optional rolling disk capture:** enabling a disk budget saves filtered frames
+  continuously, including normal traffic between incidents. The private
+  `rolling/` directory under the evidence directory contains unredacted pcapng
+  files. Rotation keeps segments needed by incidents until evidence is saved.
+  Turning disk capture off stops new writes. Existing files remain on disk.
 - **Freeze windows:** when an incident closes, the packets from 2 minutes before
   the first failure to 2 minutes after recovery are written to a pcapng file
   under the evidence directory next to the database (default:
-  `<db dir>/evidence/`). That file is the only capture kept on disk, and it is
+  `<db dir>/evidence/`). The incident capture is
   content-addressed (SHA-256 recorded with the incident).
 - **Database:** samples, events, coverage and incidents live in the SQLite
   database (default `/var/lib/lastgasp/lastgasp.db` for the systemd service).

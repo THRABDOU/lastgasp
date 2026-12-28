@@ -33,6 +33,22 @@ func (o PcapngOptions) withDefaults() PcapngOptions {
 // WritePcapng writes packets as a pcapng file. The file opens in Wireshark
 // and in tcpdump: the format is the one everybody already has tools for.
 func WritePcapng(w io.Writer, pkts []Packet, opts PcapngOptions) error {
+	nw, err := newPcapngWriter(w, opts)
+	if err != nil {
+		return err
+	}
+	for _, p := range pkts {
+		if err := writePacket(nw, p); err != nil {
+			return err
+		}
+	}
+	if err := nw.Flush(); err != nil {
+		return fmt.Errorf("capture: flush pcapng: %w", err)
+	}
+	return nil
+}
+
+func newPcapngWriter(w io.Writer, opts PcapngOptions) (*pcapgo.NgWriter, error) {
 	opts = opts.withDefaults()
 	// Build the section and interface headers from explicit fields rather than
 	// pcapgo.DefaultNgWriterOptions / DefaultNgInterface: those carry
@@ -54,24 +70,19 @@ func WritePcapng(w io.Writer, pkts []Packet, opts PcapngOptions) error {
 
 	nw, err := pcapgo.NewNgWriterInterface(w, iface, pcapgo.NgWriterOptions{SectionInfo: section})
 	if err != nil {
-		return fmt.Errorf("capture: write pcapng header: %w", err)
+		return nil, fmt.Errorf("capture: write pcapng header: %w", err)
 	}
-	for _, p := range pkts {
-		ci := gopacket.CaptureInfo{
-			Timestamp:      p.At,
-			CaptureLength:  len(p.Data),
-			Length:         p.OrigLen,
-			InterfaceIndex: 0,
-		}
-		if ci.Length < ci.CaptureLength {
-			ci.Length = ci.CaptureLength
-		}
-		if err := nw.WritePacket(ci, p.Data); err != nil {
-			return fmt.Errorf("capture: write pcapng packet: %w", err)
-		}
+	return nw, nil
+}
+
+func writePacket(nw *pcapgo.NgWriter, p Packet) error {
+	ci := gopacket.CaptureInfo{
+		Timestamp:     p.At,
+		CaptureLength: len(p.Data),
+		Length:        max(p.OrigLen, len(p.Data)),
 	}
-	if err := nw.Flush(); err != nil {
-		return fmt.Errorf("capture: flush pcapng: %w", err)
+	if err := nw.WritePacket(ci, p.Data); err != nil {
+		return fmt.Errorf("capture: write pcapng packet: %w", err)
 	}
 	return nil
 }
@@ -86,15 +97,24 @@ func WritePcapng(w io.Writer, pkts []Packet, opts PcapngOptions) error {
 // and turned into an ordinary parse error so a crafted file can never take
 // down a replay, an import or a fuzz worker.
 func ReadPcapng(r io.Reader) (out []Packet, err error) {
+	err = visitPcapng(r, func(p Packet) {
+		out = append(out, p)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func visitPcapng(r io.Reader, visit func(Packet)) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			out = nil
 			err = fmt.Errorf("capture: read pcapng: malformed file: %v", rec)
 		}
 	}()
 	nr, err := pcapgo.NewNgReader(r, pcapgo.DefaultNgReaderOptions)
 	if err != nil {
-		return nil, fmt.Errorf("capture: read pcapng: %w", err)
+		return fmt.Errorf("capture: read pcapng: %w", err)
 	}
 	for {
 		data, ci, err := nr.ReadPacketData()
@@ -102,19 +122,19 @@ func ReadPcapng(r io.Reader) (out []Packet, err error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("capture: read pcapng packet: %w", err)
+			return fmt.Errorf("capture: read pcapng packet: %w", err)
 		}
 		p := Packet{
 			At:      ci.Timestamp,
-			Data:    append([]byte(nil), data...),
+			Data:    data,
 			OrigLen: ci.Length,
 		}
 		if p.OrigLen < len(p.Data) {
 			p.OrigLen = len(p.Data)
 		}
-		out = append(out, p)
+		visit(p)
 	}
-	return out, nil
+	return nil
 }
 
 // PacketSummary is one line of a packet list.

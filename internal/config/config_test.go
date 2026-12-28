@@ -93,6 +93,17 @@ func TestRetentionRequiresExplicitEnforcement(t *testing.T) {
 	}
 }
 
+func TestDiskBudgetDoesNotGrantCaptureConsent(t *testing.T) {
+	s, err := loadFile(t, "preset = 'balanced'\nrolling_disk = '2 GiB'\nsegment_size = '8 MiB'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := s.DaemonOptions()
+	if err != nil || opts.Capture.Enabled || opts.Capture.DiskBytes != 2<<30 || opts.Capture.SegmentBytes != 8<<20 {
+		t.Fatalf("disk policy: %+v, %v", opts.Capture, err)
+	}
+}
+
 func TestInvalidSettings(t *testing.T) {
 	for _, text := range []string{
 		"preset = 'unknown'", "capture_ring_bytes = '5MB'", "capture_ring_bytes = '0 B'",
@@ -103,7 +114,8 @@ func TestInvalidSettings(t *testing.T) {
 		"targets = ['missing-port']", "app_targets = ['localhost:bad-port']",
 		"targets = []", "dns_name = ''", "public_dns = 'bad-ip'",
 		"[retention]\nraw_age = '1m'\nenforce = true", "[retention]\nraw_age = '48h'\nreserve_bytes = 0",
-		"capture = true\ncapture = false", "typo = true", "rolling_disk = '2 GiB'",
+		"capture = true\ncapture = false", "typo = true", "rolling_disk = '1 KiB'",
+		"segment_size = '8 MiB'", "rolling_disk = '16 MiB'\nsegment_size = '32 MiB'",
 		"ui_token = 'private-value'", "ui_token = 'private-value'\n[",
 	} {
 		t.Run(text, func(t *testing.T) {

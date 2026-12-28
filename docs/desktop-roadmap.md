@@ -14,7 +14,7 @@ These targets guide future development. Older phase documents retain their histo
 | --- | --- | --- |
 | v0.1 | Linux baseline | Record results against the existing [release checks](release-roadmap.md). Document unresolved limits in any preview. Track open durability work in v0.2–0.3. |
 | v0.2 | [Live Timeline](#live-timeline), [shared configuration, atomic updates and retention](#configuration-and-administration) implemented. | Verify service access, retention and low-space behavior on Linux hardware. |
-| v0.3 | Rolling disk capture and recovery | Rotation stays bounded, incidents preserve available evidence from detection, and storage failures leave diagnostics running. Test restart and power loss on hardware. |
+| v0.3 | [Rolling disk capture and recovery](#packet-storage-and-recovery) implemented | Verify bounded rotation, incident protection, restart and power loss on hardware. |
 | v0.4 | Portable service interfaces | Isolate OS monitoring, lifecycle, capture, paths and local communication. Linux passes regressions. Windows builds and reports unsupported capabilities accurately. |
 | v0.5 | Desktop shell | Prototype Wails with ABYSSAL and MEDUSA. Demonstrate packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
 | v0.6 | Guided setup and settings | Complete first run and change privacy, profiles and limits without a terminal. Verify permission denial, cancellation, rollback and headless equivalents. |
@@ -78,6 +78,10 @@ The opt-in v0.2 policy uses a 1 GiB live-page threshold and 256 MiB free-space r
 Divide usable rolling bytes by measured stored bytes per second to estimate history. Multiply that rate by 86,400 for daily writes. Let users enter a desired duration to estimate required space. Indicate uncertainty when idle or when traffic varies. At 10 Mbps of retained traffic, 2 GiB lasts about 29 minutes and writes total about 108 GB per day before overhead. Rotation limits disk occupancy while write volume can stay high.
 
 ## Packet storage and recovery
+
+The [rolling disk writer](../internal/capture/disk.go) runs behind a bounded queue, rotates pcapng files and syncs dirty data every five seconds. It rebuilds an in-memory index from disk on restart. The [recovery reader](../internal/capture/recovery.go) keeps complete packet blocks from interrupted files. [Configuration](../README.md#enable-rolling-disk-capture)
+
+The recorder waits for the post-recovery capture period, cancels pending freezes on a renewed outage and marks shortened follow-ups. Restart uses the last stored observation to estimate the beginning of downtime. Hardware validation remains open.
 
 - Feed a bounded RAM queue into an independent disk writer. Test flushing every five seconds or earlier when a segment fills. Measure CPU, write volume, queue overflow and kernel drops.
 - Rotate restricted-access pcapng files. Index timestamps, interface, profile and completeness. Define sync points for data and metadata. Measure the power-loss window separately from the flush interval.

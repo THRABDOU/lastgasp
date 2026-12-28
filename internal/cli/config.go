@@ -76,6 +76,8 @@ func bindSettings(f *pflag.FlagSet, s *config.Settings) {
 	f.StringVar(&s.CaptureDir, "capture-dir", s.CaptureDir, "directory for frozen pcapng files (default: an evidence directory next to the database)")
 	f.Int64Var((*int64)(&s.RingBytes), "capture-ring-bytes", int64(s.RingBytes), "memory budget of the rolling capture ring")
 	f.DurationVar((*time.Duration)(&s.RingAge), "capture-ring-age", time.Duration(s.RingAge), "how far back the rolling capture ring reaches")
+	f.Int64Var((*int64)(&s.RollingDisk), "capture-disk-bytes", int64(s.RollingDisk), "opt-in rolling disk budget in bytes (0 disables disk recording)")
+	f.Int64Var((*int64)(&s.SegmentSize), "capture-segment-bytes", int64(s.SegmentSize), "rolling pcapng segment size in bytes (default: up to 16 MiB)")
 	f.BoolVar(&s.NoUI, "no-ui", s.NoUI, "do not serve the web UI or create a token; JSON API only")
 }
 

@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. Live Timeline, shared configuration, atomic updates, retention previews and bounded cleanup are implemented. Linux hardware validation remains open before rolling disk capture.
+Updated 2026-12-28. The v0.3 rolling disk writer and restart recovery are implemented. Linux hardware validation remains open for v0.2 and v0.3.
 
 ## Start here
 
@@ -11,14 +11,14 @@ Updated 2026-12-28. Live Timeline, shared configuration, atomic updates, retenti
 
 ## Current behavior
 
-Linux supports foreground and systemd recording, deterministic diagnosis, SQLite history, optional packet capture, bundle replay and the embedded ABYSSAL dashboard. The Windows desktop, native recorder service, installers, disk rotation, configuration wizard and new CLI commands remain open.
+Linux supports foreground and systemd recording, deterministic diagnosis, SQLite history, optional packet capture, bundle replay and the embedded ABYSSAL dashboard. The Windows desktop, native recorder service, installers, configuration wizard and new CLI commands remain open.
 
 | Area | Starting points | Current behavior to preserve or address |
 | --- | --- | --- |
 | CLI and service | [serve.go](internal/cli/serve.go), [systemd.go](internal/service/systemd.go) | Keep current flags and service paths. Application probes require an explicit TCP endpoint. |
 | Capture | [ring.go](internal/capture/ring.go), [profile.go](internal/capture/profile.go), [window.go](internal/capture/window.go) | Capture is opt-in. Minimal is the default profile. The RAM ring evicts by age or size at 10 minutes or 64 MiB by default. This excludes metadata and other process memory. |
 | Incident evidence | [detect.go](internal/daemon/detect.go), [capture.go](internal/daemon/capture.go) | At closure the recorder selects available frames, capped at 16 MiB by default. Long outages can lose earlier packets. Power loss clears the live ring. |
-| History | [store.go](internal/store/store.go), [coverage.go](internal/store/coverage.go) | SQLite WAL history persists. Opt-in cleanup protects incident windows. Abrupt shutdown can overstate coverage until restart. |
+| History | [store.go](internal/store/store.go), [coverage.go](internal/store/coverage.go) | SQLite WAL history persists. Opt-in cleanup protects incident windows. Restart closes dangling coverage at the last stored observation. |
 | UI and API | [frontend](web/src), [API](internal/api), [embedding](web/embed.go) | Reuse ABYSSAL and MEDUSA. Preserve read-only browser access. Authorize future settings changes separately. |
 
 ## Live Timeline (v0.2)
@@ -49,9 +49,15 @@ The [storage policy](internal/store/storage.go) pauses history flushes at the li
 
 Windows tests covered rollback, bounded batches, startup cleanup, simulated reserve exhaustion and recovery, and continued probing during a write pause. The Linux amd64 build passed. Verify actual disk pressure, WAL growth, service access and memory use on constrained hardware before finalizing presets.
 
+## Rolling disk capture (v0.3)
+
+The [disk writer](internal/capture/disk.go) accepts filtered frames through a queue limited to 1,024 packets and 4 MiB of payload. It uses an exclusive directory lock, rotates restricted pcapng files and syncs every five seconds. The [recovery reader](internal/capture/recovery.go) rebuilds the index from complete blocks. [Incident protection](internal/store/evidence.go) checks overlapping windows before rotation. [Usage](README.md#enable-rolling-disk-capture)
+
+The full Go suite and `go vet` passed on Windows amd64. The Linux amd64 build passed. Tests used synthetic frames and temporary databases to verify rotation, a torn packet tail, queue overflow, protected segments, recovery of evicted packets and restart with an unfinished incident.
+
 ## Next backend changes
 
-The next milestone adds the rolling writer and crash recovery. Prototype Wails after OS boundaries are isolated. Decide on the Windows capture backend only after testing driver-free monitoring and reviewing packaging rights.
+Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. The next development target is v0.4 portable monitoring, capture and service interfaces. Prototype Wails after OS boundaries are isolated. Decide on the Windows capture backend after testing driver-free monitoring and reviewing packaging rights.
 
 ## Development checks
 

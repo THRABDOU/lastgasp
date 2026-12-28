@@ -271,7 +271,12 @@ func TestDanglingCoverageIsClosedByRestart(t *testing.T) {
 	if _, err := s.BeginWatching(ctx, t0, time.Minute, "daemon start"); err != nil {
 		t.Fatal(err)
 	}
-	s.Close() // simulate a crash: no EndWatching
+	last := t0.Add(3 * time.Minute)
+	s.Append(probeEvent(t0.Add(time.Minute), true))
+	s.Append(event.New(last, "eth0", event.LayerLink, event.KindLinkState, nil))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	s, err = Open(path)
 	if err != nil {
@@ -285,14 +290,26 @@ func TestDanglingCoverageIsClosedByRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) < 2 {
+	if len(rows) != 3 {
 		t.Fatalf("coverage rows = %d", len(rows))
 	}
-	if rows[0].EndedAt.IsZero() {
-		t.Error("dangling interval was not closed")
+	if !rows[0].EndedAt.Equal(last) || rows[1].Watching || !rows[1].StartedAt.Equal(last) || !rows[1].EndedAt.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("unexpected reconstructed gap: %+v", rows)
 	}
 	if rows[0].Note == "" {
 		t.Error("closed dangling interval should say why")
+	}
+}
+
+func TestRestartWithoutDurableObservations(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	if _, err := s.BeginWatching(ctx, t0, 0, "start"); err != nil {
+		t.Fatal(err)
+	}
+	gap, err := s.BeginWatching(ctx, t0.Add(time.Hour), 0, "restart")
+	if err != nil || !gap.Start.Equal(t0) || gap.DurationS != 3600 {
+		t.Fatalf("restart without observations: %+v, %v", gap, err)
 	}
 }
 

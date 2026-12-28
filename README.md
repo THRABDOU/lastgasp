@@ -312,7 +312,9 @@ Replace the targets with endpoints that make sense for the network you are troub
 | `--capture-iface` | Default-route interface | Interface used for packet capture |
 | `--capture-profile` | `minimal` | Select the capture profile |
 | `--capture-ring-bytes` | `67108864` (64 MiB) | Packet ring byte limit |
-| `--capture-ring-age` | `10m` | Maximum ring age |
+| `--capture-ring-age` | `10m` | Maximum RAM ring age |
+| `--capture-disk-bytes` | `0` (off) | Optional rolling pcapng budget in bytes |
+| `--capture-segment-bytes` | Up to 16 MiB | Maximum size of one rolling segment in bytes |
 | `--capture-dir` | `evidence/` next to the DB | Location of frozen pcapng files |
 | `--capture-promiscuous` | Off | Optional promiscuous capture for an authorized test network |
 | `--ui-token` | Generate or reuse token file | Custom private access token |
@@ -449,13 +451,13 @@ Probe and event writes are queued in memory and committed in database transactio
 | Recent committed SQLite transactions | Some may be rolled back following a power failure |
 | Fully saved incident capture files and exported bundles | Usually remain available, subject to file durability and disk integrity |
 | Capture currently being written | Can be incomplete or missing after an abrupt shutdown |
-| Rolling packet buffer | Lost, because the ring is in RAM |
+| Rolling packet buffer | RAM clears. With disk recording enabled, startup recovers complete packet blocks from interrupted segments. |
 | Previously persisted incident still open at restart | Closed as `unknown`, with a restart reason and coverage-gap flag |
 | Time when the computer had no power | Unobserved by the recorder |
 
 The database uses SQLite WAL mode with `synchronous=NORMAL`. WAL provides consistency across crashes, but this configuration can lose recent committed transactions during sudden power loss. Although writes are batched every second, the current configuration gives no guaranteed one-second upper bound on data loss. See [SQLite's synchronous settings](https://sqlite.org/pragma.html#pragma_synchronous).
 
-**Known recovery limitation:** a previous open coverage interval is currently closed at the next startup time. After an abrupt stop, this can overstate observed coverage across the downtime, even though a restart event is recorded and unfinished incidents become unknown. Treat coverage spanning an unexpected interruption cautiously. Accurate crash-gap reconstruction and a disk-backed capture ring are priority durability improvements before a formal production release.
+After an abrupt stop, startup closes the previous watching interval at its last stored sample or event. If the interval contains neither, it closes at its start. The recorder marks the time until restart as a coverage gap. This is a conservative estimate of downtime. The [rolling disk writer](#enable-rolling-disk-capture) still needs power-loss testing on hardware.
 
 ### Recover recording after a restart
 
@@ -548,7 +550,7 @@ sudo ./lastgasp serve --capture --capture-profile minimal \
   --db ./lastgasp-capture.db --addr 127.0.0.1:8789
 ```
 
-The capture buffer retains recent traffic in memory. The recorder writes a pcapng file when an incident closes, selecting available traffic around the failure and recovery, up to the capture limits. If the ring does not contain the whole interval, the incident can carry evidence notes explaining missing or truncated traffic.
+The capture buffer retains recent traffic in memory. After an incident closes, the recorder waits for the follow-up window before saving the pcapng file. The default window includes up to two minutes before the failure and two minutes after closure. A graceful stop saves available traffic and marks a shortened follow-up.
 
 The minimal capture profile intentionally limits packet collection:
 
@@ -562,6 +564,23 @@ The minimal capture profile intentionally limits packet collection:
 | Other traffic | Filtered out by the minimal profile |
 
 The opt-in `full` profile captures substantially more traffic, including payloads. Use it only for short, deliberately scoped sessions with authorization. See [capture ethics](docs/capture-ethics.md).
+
+### Enable rolling disk capture
+
+The RAM ring is the default. To retain filtered packets on disk between incidents, explicitly enable capture and set a separate disk budget. This example uses a 2 GiB budget and 16 MiB files.
+
+```toml
+capture = true
+capture_profile = "minimal"
+rolling_disk = "2 GiB"
+segment_size = "16 MiB"
+```
+
+The equivalent flags are `--capture --capture-disk-bytes 2147483648 --capture-segment-bytes 16777216`. Segment sizes range from 64 KiB to 64 MiB and must fit the budget. A preset alone never starts capture. Set `rolling_disk = 0` and omit `segment_size` to return to RAM-only capture.
+
+The worker writes pcapng files under `evidence/rolling/` next to the database, or under `rolling/` in the configured capture directory. It syncs dirty data every five seconds and seals segments on rotation or shutdown. Startup rebuilds the index and recovers complete packets from interrupted `.part` files. The sync interval is a target. A sudden power loss can still lose queued or unsynced packets.
+
+The disk budget covers rolling files. Saved incident files and exports have separate storage needs. Rotation skips segments needed by open incidents or incidents awaiting saved evidence. If protected files fill the budget or the filesystem reserve is reached, the writer counts dropped packets while the RAM ring and health checks continue. Inspect `capture.disk` in `lastgasp status` for usage, drops, recovered segments, the last sync and errors.
 
 ### Export a full or redacted incident
 
@@ -831,7 +850,7 @@ The current development stage includes these outstanding limitations and release
 | Full browser inspection | Visual and accessibility acceptance across all supported layouts remains open |
 | Real hardware | Seven-day Pi and laptop soaks and physical network/service transitions remain open |
 | Evidence validation | Real desktop Wireshark and real IPv6/DHCPv6 redaction validation remain open |
-| Power-loss recovery | Durable capture ring, stronger transaction durability and exact downtime coverage reconstruction remain open |
+| Power-loss recovery | The disk writer recovers complete blocks and restart uses the last stored observation. Hardware power-loss tests and stronger transaction durability remain open. |
 | Storage management | Opt-in age cleanup and low-space pauses are implemented. Hardware validation and evidence expiry remain open. |
 | Independent testers | Outside-tester installation and diagnosis evaluation remains open |
 | Publication | Final package contents and formal tagged release remain open |

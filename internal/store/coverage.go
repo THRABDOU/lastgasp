@@ -58,11 +58,14 @@ func (s *Store) BeginWatching(ctx context.Context, at time.Time, gapAfter time.D
 	}
 	defer tx.Rollback()
 
-	// A previous run that crashed left an open row. Close it at the new start
-	// and say so, rather than pretending it covered the downtime.
+	// Only committed observations can justify coverage after an abrupt stop.
+	// A prior run that never flushed anything gets no inferred watching time.
 	if _, err := tx.ExecContext(ctx, `UPDATE coverage
-		SET ended_at = ?, note = CASE WHEN note = '' THEN ? ELSE note || '; ' || ? END
-		WHERE ended_at IS NULL`, now, "closed by restart", "closed by restart"); err != nil {
+		SET ended_at = max(started_at,
+			coalesce((SELECT max(at) FROM samples WHERE at >= coverage.started_at AND at <= ?), started_at),
+			coalesce((SELECT max(at) FROM events WHERE at >= coverage.started_at AND at <= ?), started_at)),
+			note = CASE WHEN note = '' THEN ? ELSE note || '; ' || ? END
+		WHERE ended_at IS NULL`, now, now, "closed by restart at last stored observation", "closed by restart at last stored observation"); err != nil {
 		return Gap{}, fmt.Errorf("store: close dangling coverage: %w", err)
 	}
 

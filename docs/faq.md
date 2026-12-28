@@ -46,10 +46,10 @@ subject to the integrity of storage. Current SQLite WAL mode with
 failure, in addition to observations still queued in memory.
 
 Finished capture files and exported bundles normally remain on disk. The
-rolling packet ring lives in RAM, so its unfrozen contents are lost. A
-persisted open incident becomes unknown on the next restart. An abrupt
-restart can currently overstate the observation coverage of the previous
-open interval. See the [storage and power-loss recovery section](../README.md#storage-and-power-loss-recovery)
+RAM ring loses its contents. Optional disk recording recovers complete
+packet blocks. A persisted open incident becomes unknown on restart. The
+coverage gap begins at the last stored observation in the previous open
+interval. See the [storage and power-loss recovery section](../README.md#storage-and-power-loss-recovery)
 for file locations, backup instructions, recovery behavior and outstanding
 durability improvements.
 

@@ -31,11 +31,8 @@ func (d *Daemon) applyDetectStep(step detect.Step) {
 			d.mu.Unlock()
 		}
 		cancel()
-		// A closed incident freezes the packets that prove it.
 		if d.capture != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			d.captureIncident(ctx, inc)
-			cancel()
+			d.scheduleCapture(inc)
 		}
 	}
 	if step.Speedup > 0 {
@@ -89,6 +86,17 @@ func (d *Daemon) closeStaleIncidents(ctx context.Context, at time.Time) {
 			d.detectErrors++
 			d.detectLastErr = err.Error()
 			d.mu.Unlock()
+			continue
+		}
+		// A restart can close an incident whose lead-up is still on disk.
+		// Preserve the existing verdict and never replace previously saved evidence.
+		if d.capture != nil && d.capture.disk != nil {
+			_, exists, err := d.st.EvidenceByIncidentAndKind(ctx, inc.ID, store.EvidenceCapture)
+			if err != nil {
+				d.capture.fail(err)
+			} else if !exists {
+				d.captureIncident(ctx, inc)
+			}
 		}
 	}
 }

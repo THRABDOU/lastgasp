@@ -243,14 +243,14 @@ If a real verdict is wrong, preserve a sanitized reproduction and add a golden s
 
 ### Power-loss recovery as a release gate
 
-The current implementation commits queued observations to SQLite approximately once per second in WAL mode with `synchronous=NORMAL`. Recent committed transactions can be lost on power failure, and the packet ring is in memory. In addition, startup closes a dangling watching interval at restart time, which can overstate coverage during an unexpected outage.
+The current implementation commits queued observations to SQLite approximately once per second in WAL mode with `synchronous=NORMAL`. Recent committed transactions can be lost on power failure. Startup uses the last stored sample or event to close a dangling watching interval. The optional disk writer recovers complete packet blocks.
 
 Prioritize recovery work before the formal public release:
 
 - Measure SQLite durability and performance with full transaction synchronization.
-- Maintain durable progress information so restart can reconstruct the unobserved interval from the last reliably recorded observation.
-- Design a bounded disk-backed capture ring and atomic publication of frozen incident files, including cleanup/reconciliation of partial files.
-- Implement and verify retention and quota enforcement without breaking incident evidence and replay.
+- Verify the reconstructed coverage gap against the last reliably recorded observation.
+- Test the bounded disk-backed capture ring and atomic publication of frozen incident files, including cleanup and reconciliation of partial files.
+- Verify retention and quota enforcement without breaking incident evidence and replay.
 - Add failure-injection tests for abrupt process termination, recovery of the existing database, interrupted capture-file writes and ring rollover.
 - Validate power-loss behavior separately using a disposable virtual machine or controlled test device with backed-up data. Record observed data loss and check database integrity after recovery.
 

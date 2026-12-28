@@ -168,7 +168,7 @@ func TestConfigChecksBeforeStartup(t *testing.T) {
 	}{
 		{"addr = '0.0.0.0:8787'", "loopback"},
 		{"ui_token = 'private-value'", "unknown setting"},
-		{"rolling_disk = '2 GiB'", "unavailable"},
+		{"rolling_disk = '1 MiB'\nsegment_size = '2 MiB'", "segment_size"},
 	} {
 		if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
 			t.Fatal(err)

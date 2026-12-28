@@ -250,7 +250,11 @@ func (d *Daemon) Close() error {
 	if d == nil || d.st == nil {
 		return nil
 	}
-	return d.st.Close()
+	var diskErr error
+	if d.capture != nil && d.capture.disk != nil {
+		diskErr = d.capture.disk.Close()
+	}
+	return errors.Join(diskErr, d.st.Close())
 }
 
 // DBPath returns the database file this daemon writes.
@@ -311,7 +315,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.mu.Unlock()
 
 	if _, err := d.st.BeginWatching(ctx, start, 0, "daemon start"); err != nil {
-		d.st.Close()
+		d.Close()
 		return err
 	}
 
@@ -382,6 +386,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	if d.capture != nil {
 		run(func() { d.runCapture(ctx, d.opts.CaptureSource) })
+		run(func() { d.runFreezer(ctx) })
 	}
 
 	<-ctx.Done()
@@ -390,6 +395,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	workers.Wait()
 	d.bus.Close()
 	consumers.Wait()
+	if d.capture != nil {
+		d.freezePending(true)
+	}
 
 	ectx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -400,7 +408,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if _, err := d.st.Flush(ectx); err != nil {
 		errs = append(errs, err)
 	}
-	if err := d.st.Close(); err != nil {
+	if err := d.Close(); err != nil {
 		errs = append(errs, err)
 	}
 	d.mu.Lock()

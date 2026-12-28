@@ -12,6 +12,23 @@ const (
 	EvidenceCapture = "capture.pcapng"
 )
 
+// Protect any segment that overlaps an open incident or a closed incident
+// whose capture has not been saved yet. Shared segments stay protected until
+// every incident that needs them has evidence.
+func (s *Store) ProtectSegment(ctx context.Context, from, to time.Time, before, after time.Duration) (bool, error) {
+	var needed bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM incidents i
+		WHERE i.started_at <= ?
+		  AND (i.phase = 'open' OR coalesce(i.closed_at, i.ended_at, i.window_to) >= ?)
+		  AND (i.phase = 'open' OR NOT EXISTS (
+			SELECT 1 FROM evidence e WHERE e.incident_id = i.id AND e.kind = ?
+			AND e.created_at >= coalesce(i.closed_at, i.ended_at, i.window_to)
+		  ))
+	)`, to.Add(before).UnixMilli(), from.Add(-after).UnixMilli(), EvidenceCapture).Scan(&needed)
+	return needed, err
+}
+
 // Evidence is one file the recorder wrote as proof. The row keeps the path,
 // the size and the SHA-256 of the file, so a report can prove that the file
 // it shows is the file that was written.

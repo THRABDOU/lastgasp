@@ -70,6 +70,112 @@ func arpFrame() []byte {
 	return b
 }
 
+func TestDiskCaptureUsesFilteredFramesAndRecoversEvictedPackets(t *testing.T) {
+	opts := fastOptions(t)
+	opts.Capture = CaptureConfig{Enabled: true, RingAge: 500 * time.Millisecond, DiskBytes: 1 << 20, SegmentBytes: 64 << 10}
+	d, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	now := time.Now().Add(-time.Second)
+	d.captureFrame(arpFrame(), now, "eth0")
+	d.captureFrame([]byte{1, 2, 3}, now, "eth0")
+	d.captureFrame(arpFrame(), now.Add(time.Second), "eth0")
+	if d.capture.ring.Len() != 1 {
+		t.Fatal("expected the first packet to be evicted from RAM")
+	}
+	inc := store.Incident{ID: "test", Phase: store.IncidentRecovered, StartedAt: now, EndedAt: now.Add(time.Second)}
+	d.captureIncident(context.Background(), inc)
+	st := d.capture.status()
+	if st.Disk == nil || st.Disk.Written != 2 || st.Files != 1 {
+		t.Fatalf("capture status: %+v", st)
+	}
+	rows, err := d.st.EvidenceForIncident(context.Background(), inc.ID)
+	if err != nil || len(rows) != 1 || rows[0].Packets != 2 {
+		t.Fatalf("incident evidence: %+v, %v", rows, err)
+	}
+}
+
+func TestDiskCaptureRecoversOpenIncidentAtRestart(t *testing.T) {
+	opts := fastOptions(t)
+	opts.Capture = CaptureConfig{Enabled: true, DiskBytes: 1 << 20, SegmentBytes: 64 << 10}
+	ctx := context.Background()
+	d, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	inc := store.Incident{ID: "interrupted", Phase: store.IncidentOpen, StartedAt: now,
+		DropStartedAt: now, LastFailureAt: now, WindowFrom: now.Add(-time.Minute), WindowTo: now}
+	if err := d.st.UpsertIncident(ctx, inc); err != nil {
+		t.Fatal(err)
+	}
+	d.captureFrame(arpFrame(), now, "eth0")
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	d.recordRestartGap(ctx, now.Add(time.Minute))
+	got, ok, err := d.IncidentByID(ctx, inc.ID)
+	if err != nil || !ok || got.Phase != store.IncidentUnknown || !got.CoverageGap {
+		t.Fatalf("restart verdict: %+v, %v", got, err)
+	}
+	rows, err := d.st.EvidenceForIncident(ctx, inc.ID)
+	if err != nil || len(rows) != 1 || rows[0].Packets != 1 {
+		t.Fatalf("recovered evidence: %+v, %v", rows, err)
+	}
+}
+
+func TestFollowUpWaitsForDeadlineAndCancelsOnFlap(t *testing.T) {
+	opts := fastOptions(t)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	opts.Now = func() time.Time { return now }
+	opts.Capture = CaptureConfig{Enabled: true, After: time.Minute}
+	d, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	inc := store.Incident{ID: "follow-up", Phase: store.IncidentRecovered, StartedAt: now.Add(-time.Second), ClosedAt: now, EndedAt: now}
+	if err := d.st.UpsertIncident(ctx, inc); err != nil {
+		t.Fatal(err)
+	}
+	d.captureFrame(arpFrame(), now, "eth0")
+	d.scheduleCapture(inc)
+	if !d.freezePending(false).Equal(now.Add(time.Minute)) || d.capture.status().Files != 0 {
+		t.Fatal("froze before the follow-up deadline")
+	}
+	inc.Phase = store.IncidentOpen
+	d.scheduleCapture(inc)
+	if !d.freezePending(false).IsZero() {
+		t.Fatal("a reopened incident still has a pending freeze")
+	}
+	inc.Phase = store.IncidentRecovered
+	inc.ClosedAt = now.Add(30 * time.Second)
+	if err := d.st.UpsertIncident(ctx, inc); err != nil {
+		t.Fatal(err)
+	}
+	d.scheduleCapture(inc)
+	now = inc.ClosedAt.Add(30 * time.Second)
+	d.captureFrame(arpFrame(), now, "eth0")
+	d.freezePending(false)
+	if d.capture.status().Files != 0 {
+		t.Fatal("reused the first deadline")
+	}
+	now = inc.ClosedAt.Add(time.Minute)
+	d.freezePending(false)
+	rows, err := d.st.EvidenceForIncident(ctx, inc.ID)
+	if err != nil || len(rows) != 1 || rows[0].Packets != 2 || rows[0].Truncated || !rows[0].To.Equal(now) {
+		t.Fatalf("follow-up evidence: %+v, %v", rows, err)
+	}
+}
+
 // TestDaemonFreezesTheCaptureOfAnIncident checks the flight recorder end to
 // end: frames go into the ring, an incident opens and closes, and the packets
 // of the window end up in a pcapng file with an evidence row.
@@ -92,7 +198,7 @@ func TestDaemonFreezesTheCaptureOfAnIncident(t *testing.T) {
 		RingBytes:   1 << 20,
 		RingAge:     10 * time.Minute,
 		Before:      time.Minute,
-		After:       time.Minute,
+		After:       150 * time.Millisecond,
 	}
 	src := newFakeCaptureSource()
 	opts.CaptureSource = src

@@ -49,6 +49,8 @@ type Settings struct {
 	CaptureDir       string     `toml:"capture_dir"`
 	RingBytes        Bytes      `toml:"capture_ring_bytes"`
 	RingAge          Duration   `toml:"capture_ring_age"`
+	RollingDisk      Bytes      `toml:"rolling_disk,omitempty"`
+	SegmentSize      Bytes      `toml:"segment_size,omitempty"`
 	NoUI             bool       `toml:"no_ui"`
 	Retention        *Retention `toml:"retention,omitempty"`
 }
@@ -183,7 +185,7 @@ func decodeError(err error) error {
 	if errors.As(err, &unknown) {
 		key := strings.Join(unknown.Errors[0].Key(), ".")
 		switch key {
-		case "rolling_disk", "segment_size", "retention.incident_age":
+		case "retention.incident_age":
 			return fmt.Errorf("config: %s is unavailable until storage management is implemented", key)
 		default:
 			return fmt.Errorf("config: unknown setting %q", key)
@@ -249,6 +251,17 @@ func (s Settings) DaemonOptions() (daemon.Options, error) {
 	if err != nil {
 		return opts, err
 	}
+	if s.RollingDisk < 0 || s.SegmentSize < 0 || (s.RollingDisk == 0 && s.SegmentSize != 0) {
+		return opts, errors.New("config: segment_size requires a positive rolling_disk budget")
+	}
+	if s.RollingDisk > 0 {
+		if s.SegmentSize == 0 {
+			s.SegmentSize = min(s.RollingDisk, 16<<20)
+		}
+		if s.SegmentSize < capture.MinSegmentBytes || s.SegmentSize > capture.MaxSegmentBytes || s.SegmentSize > s.RollingDisk {
+			return opts, errors.New("config: segment_size must be 64 KiB to 64 MiB and fit rolling_disk")
+		}
+	}
 	for _, setting := range []struct {
 		name  string
 		value int64
@@ -281,13 +294,15 @@ func (s Settings) DaemonOptions() (daemon.Options, error) {
 		BudgetPerMinute:  s.Budget,
 		MaxParallel:      s.Parallel,
 		Capture: daemon.CaptureConfig{
-			Enabled:     s.Capture,
-			Interface:   s.CaptureIface,
-			Profile:     profile,
-			Promiscuous: s.CapturePromisc,
-			EvidenceDir: s.CaptureDir,
-			RingBytes:   int64(s.RingBytes),
-			RingAge:     time.Duration(s.RingAge),
+			Enabled:      s.Capture,
+			Interface:    s.CaptureIface,
+			Profile:      profile,
+			Promiscuous:  s.CapturePromisc,
+			EvidenceDir:  s.CaptureDir,
+			RingBytes:    int64(s.RingBytes),
+			RingAge:      time.Duration(s.RingAge),
+			DiskBytes:    int64(s.RollingDisk),
+			SegmentBytes: int64(s.SegmentSize),
 		},
 	}, nil
 }

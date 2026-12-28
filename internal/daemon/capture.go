@@ -40,6 +40,9 @@ type CaptureConfig struct {
 	RingBytes int64
 	// RingAge is how far back the ring reaches. Default 10 minutes.
 	RingAge time.Duration
+	// DiskBytes is a separate opt-in budget for rolling pcapng files.
+	DiskBytes    int64
+	SegmentBytes int64
 	// Before is how much history before the first failure is frozen.
 	// Default 2 minutes.
 	Before time.Duration
@@ -68,6 +71,9 @@ func (c CaptureConfig) withDefaults(dbPath string) CaptureConfig {
 	if c.MaxWindowBytes <= 0 {
 		c.MaxWindowBytes = 16 << 20
 	}
+	if c.DiskBytes > 0 && c.SegmentBytes == 0 {
+		c.SegmentBytes = min(c.DiskBytes, 16<<20)
+	}
 	if c.EvidenceDir == "" {
 		dir := filepath.Dir(dbPath)
 		if dir == "" {
@@ -92,23 +98,25 @@ type CaptureSource interface {
 // CaptureStatus reports what the flight recorder is doing. A capture that
 // silently fails is worse than no capture, so its state is always visible.
 type CaptureStatus struct {
-	Enabled     bool          `json:"enabled"`
-	Running     bool          `json:"running"`
-	Interface   string        `json:"interface,omitempty"`
-	Promiscuous bool          `json:"promiscuous"`
-	Profile     string        `json:"profile"`
-	EvidenceDir string        `json:"evidence_dir,omitempty"`
-	Ring        capture.Stats `json:"ring"`
-	Files       int64         `json:"files"`
-	Errors      uint64        `json:"errors"`
-	LastError   string        `json:"last_error,omitempty"`
-	KernelDrop  uint64        `json:"kernel_drops,omitempty"`
+	Enabled     bool                `json:"enabled"`
+	Running     bool                `json:"running"`
+	Interface   string              `json:"interface,omitempty"`
+	Promiscuous bool                `json:"promiscuous"`
+	Profile     string              `json:"profile"`
+	EvidenceDir string              `json:"evidence_dir,omitempty"`
+	Ring        capture.Stats       `json:"ring"`
+	Files       int64               `json:"files"`
+	Errors      uint64              `json:"errors"`
+	LastError   string              `json:"last_error,omitempty"`
+	KernelDrop  uint64              `json:"kernel_drops,omitempty"`
+	Disk        *capture.DiskStatus `json:"disk,omitempty"`
 }
 
 // captureManager owns the ring, the capture source and the frozen windows.
 type captureManager struct {
 	cfg   CaptureConfig
 	ring  *capture.Ring
+	disk  *capture.DiskWriter
 	now   func() time.Time
 	store *store.Store
 
@@ -123,17 +131,41 @@ type captureManager struct {
 
 	// frozen remembers the last window written per incident, so an incident
 	// that is updated while it closes is written once per change.
-	frozen map[string]int64
+	frozen  map[string]int64
+	pending map[string]store.Incident
+	wake    chan struct{}
 }
 
 func newCaptureManager(cfg CaptureConfig, now func() time.Time, st *store.Store) *captureManager {
-	return &captureManager{
-		cfg:    cfg,
-		ring:   capture.NewRing(capture.RingConfig{MaxBytes: cfg.RingBytes, MaxAge: cfg.RingAge}, now),
-		now:    now,
-		store:  st,
-		frozen: map[string]int64{},
+	m := &captureManager{
+		cfg:     cfg,
+		ring:    capture.NewRing(capture.RingConfig{MaxBytes: cfg.RingBytes, MaxAge: cfg.RingAge}, now),
+		now:     now,
+		store:   st,
+		frozen:  map[string]int64{},
+		pending: make(map[string]store.Incident),
+		wake:    make(chan struct{}, 1),
 	}
+	if cfg.DiskBytes > 0 {
+		disk, err := capture.OpenDisk(capture.DiskConfig{
+			Dir:          filepath.Join(cfg.EvidenceDir, "rolling"),
+			MaxBytes:     cfg.DiskBytes,
+			SegmentBytes: cfg.SegmentBytes,
+			Profile:      cfg.Profile,
+			CheckSpace:   st.CheckRollingSpace,
+			Protected: func(from, to time.Time) (bool, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				return st.ProtectSegment(ctx, from, to, cfg.Before, cfg.After)
+			},
+		})
+		if err != nil {
+			m.fail(fmt.Errorf("capture: rolling disk unavailable: %w", err))
+		} else {
+			m.disk = disk
+		}
+	}
+	return m
 }
 
 // status returns the capture counters.
@@ -155,6 +187,10 @@ func (m *captureManager) status() CaptureStatus {
 		Errors:      m.errors,
 		LastError:   m.lastErr,
 		KernelDrop:  m.lastDrop,
+	}
+	if m.disk != nil {
+		status := m.disk.Status()
+		st.Disk = &status
 	}
 	return st
 }
@@ -259,36 +295,103 @@ func (d *Daemon) captureFrame(data []byte, at time.Time, iface string) {
 		return
 	}
 	decision := d.capture.cfg.Profile.Decide(data)
-	switch decision.Action {
-	case capture.ActionDrop:
+	if decision.Action == capture.ActionDrop {
 		d.capture.ring.Filtered()
 		return
-	case capture.ActionKeepHeaders:
+	}
+	keep := len(data)
+	if decision.Action == capture.ActionKeepHeaders {
 		if decision.Keep <= 0 || decision.Keep > len(data) {
 			d.capture.ring.Filtered()
 			return
 		}
-		kept := append([]byte(nil), data[:decision.Keep]...)
-		d.capture.ring.Write(capture.Packet{
-			At:      at,
-			Data:    kept,
-			OrigLen: len(data),
-			Iface:   iface,
-			Note:    decision.Reason,
-		})
-	default:
-		kept := append([]byte(nil), data...)
-		d.capture.ring.Write(capture.Packet{
-			At:      at,
-			Data:    kept,
-			OrigLen: len(data),
-			Iface:   iface,
-			Note:    decision.Reason,
-		})
+		keep = decision.Keep
+	}
+	p := capture.Packet{At: at, Data: append([]byte(nil), data[:keep]...), OrigLen: len(data), Iface: iface, Note: decision.Reason}
+	d.capture.ring.Write(p)
+	if d.capture.disk != nil {
+		d.capture.disk.Enqueue(p)
 	}
 }
 
-// captureIncident freezes the packets of an incident once it is closed.
+// scheduleCapture keeps the detector independent of post-recovery waiting and
+// disk latency. A flap replaces the pending window for the same incident.
+func (d *Daemon) scheduleCapture(inc store.Incident) {
+	m := d.capture
+	m.mu.Lock()
+	if inc.Phase == store.IncidentOpen {
+		delete(m.pending, inc.ID)
+	} else {
+		m.pending[inc.ID] = inc
+	}
+	m.mu.Unlock()
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) runFreezer(ctx context.Context) {
+	m := d.capture
+	for ctx.Err() == nil {
+		next := d.freezePending(false)
+		if next.IsZero() {
+			select {
+			case <-ctx.Done():
+			case <-m.wake:
+			}
+			continue
+		}
+		timer := time.NewTimer(next.Sub(d.now()))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+		case <-m.wake:
+		}
+		timer.Stop()
+	}
+}
+
+// On shutdown, finish any windows that could not reach their deadline. The
+// saved evidence explicitly records a shortened follow-up.
+func (d *Daemon) freezePending(shutdown bool) time.Time {
+	m := d.capture
+	now := d.now()
+	var next time.Time
+	var ready []store.Incident
+	m.mu.Lock()
+	for id, inc := range m.pending {
+		deadline := captureDeadline(inc, m.cfg.After)
+		if shutdown || !deadline.After(now) {
+			ready = append(ready, inc)
+			delete(m.pending, id)
+		} else if next.IsZero() || deadline.Before(next) {
+			next = deadline
+		}
+	}
+	m.mu.Unlock()
+	for _, inc := range ready {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		current, ok, err := d.st.IncidentByID(ctx, inc.ID)
+		if err != nil {
+			m.fail(err)
+		} else if ok && current.Phase != store.IncidentOpen && current.ClosedAt.Equal(inc.ClosedAt) {
+			d.captureIncident(ctx, current)
+		}
+		cancel()
+	}
+	return next
+}
+
+func captureDeadline(inc store.Incident, after time.Duration) time.Time {
+	closed := inc.ClosedAt
+	if closed.IsZero() {
+		closed = inc.EndedAt
+	}
+	return closed.Add(after)
+}
+
+// captureIncident freezes the packets of an incident.
 //
 // The window runs from two minutes before the first failure to two minutes
 // after the recovery. A long incident keeps its head and its tail and records
@@ -319,11 +422,25 @@ func (d *Daemon) captureIncident(ctx context.Context, inc store.Incident) {
 
 	from := inc.StartedAt.Add(-d.capture.cfg.Before)
 	to := closedAt.Add(d.capture.cfg.After)
-	freeze := d.capture.ring.Freeze(from, to, capture.FreezeConfig{
+	now := d.now()
+	early := now.Before(to)
+	if early {
+		to = now
+	}
+	cfg := capture.FreezeConfig{
 		Before:   d.capture.cfg.Before,
 		After:    d.capture.cfg.After,
 		MaxBytes: d.capture.cfg.MaxWindowBytes,
-	})
+	}
+	freeze := d.capture.ring.Freeze(from, to, cfg)
+	if d.capture.disk != nil && (freeze.MissingStart || len(freeze.Packets) == 0) {
+		saved, err := d.capture.disk.Freeze(ctx, from, to, cfg)
+		if err != nil {
+			d.capture.fail(fmt.Errorf("capture: read rolling history: %w", err))
+		} else if saved.TotalPackets > freeze.TotalPackets {
+			freeze = saved
+		}
+	}
 	if len(freeze.Packets) == 0 {
 		return
 	}
@@ -334,16 +451,21 @@ func (d *Daemon) captureIncident(ctx context.Context, inc store.Incident) {
 	}
 	// Allow for the pcapng headers, padding and per-packet metadata.
 	estimate := int64(freeze.Bytes) + int64(len(freeze.Packets))*64 + 4096
-	if err := d.st.CheckEvidenceSpace(d.capture.cfg.EvidenceDir, estimate); err != nil {
+	checkSpace := d.st.CheckEvidenceSpace
+	if d.capture.disk != nil {
+		checkSpace = d.st.CheckRollingSpace
+	}
+	if err := checkSpace(d.capture.cfg.EvidenceDir, estimate); err != nil {
 		d.capture.fail(err)
 		return
 	}
 	path := filepath.Join(d.capture.cfg.EvidenceDir, inc.ID+".pcapng")
-	f, err := os.Create(path)
+	f, err := os.CreateTemp(d.capture.cfg.EvidenceDir, ".incident-*.part")
 	if err != nil {
 		d.capture.fail(fmt.Errorf("capture: create evidence file: %w", err))
 		return
 	}
+	defer os.Remove(f.Name())
 	opts := capture.PcapngOptions{
 		Interface: d.capture.cfg.Interface,
 		Comment:   fmt.Sprintf("LastGasp incident %s (%s)", inc.ID, inc.Layer),
@@ -357,16 +479,26 @@ func (d *Daemon) captureIncident(ctx context.Context, inc store.Incident) {
 		d.capture.fail(err)
 		return
 	}
-	if err := f.Close(); err != nil {
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
 		d.capture.fail(fmt.Errorf("capture: close evidence file: %w", err))
 		return
 	}
-	sum, size, err := fileHash(path)
+	sum, size, err := fileHash(f.Name())
 	if err != nil {
 		d.capture.fail(err)
 		return
 	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		d.capture.fail(fmt.Errorf("capture: publish evidence: %w", err))
+		return
+	}
 	note := freeze.Note()
+	if early {
+		if note != "" {
+			note += ". "
+		}
+		note += "recording ended before the post-recovery window was complete"
+	}
 	ev := store.Evidence{
 		IncidentID: inc.ID,
 		Kind:       store.EvidenceCapture,
@@ -376,7 +508,7 @@ func (d *Daemon) captureIncident(ctx context.Context, inc store.Incident) {
 		From:       freeze.From,
 		To:         freeze.To,
 		Packets:    len(freeze.Packets),
-		Truncated:  freeze.Capped,
+		Truncated:  freeze.Capped || early,
 		CutNote:    note,
 		CreatedAt:  d.now(),
 	}

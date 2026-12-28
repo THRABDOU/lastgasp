@@ -65,11 +65,25 @@ func (s *Store) CheckEvidenceSpace(dir string, size int64) error {
 	if s.policy == nil {
 		return nil
 	}
-	available, err := s.freeBytes(dir)
+	return s.checkCaptureSpace(dir, size)
+}
+
+// A rolling capture has its own reserve even when history cleanup is disabled.
+func (s *Store) CheckRollingSpace(dir string, size int64) error {
+	return s.checkCaptureSpace(dir, size)
+}
+
+func (s *Store) checkCaptureSpace(dir string, size int64) error {
+	measure := freeBytes
+	reserve := uint64(256 << 20)
+	if s.policy != nil {
+		measure = s.freeBytes
+		reserve = uint64(s.policy.ReserveBytes)
+	}
+	available, err := measure(dir)
 	if err != nil {
 		return err
 	}
-	reserve := uint64(s.policy.ReserveBytes)
 	if available < reserve || available-reserve < uint64(size) {
 		return errors.New("capture: insufficient space above the filesystem reserve")
 	}

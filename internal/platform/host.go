@@ -67,11 +67,15 @@ func Native() Host {
 		h.Capabilities.NetworkEvents = "IP Helper polling"
 		h.Capabilities.Lifecycle = "Windows uptime"
 		h.Capabilities.Service = "Windows Service"
+		h.Capabilities.Capture = "Npcap"
 	}
 	return h
 }
 
 var ErrNoPacket = priv.ErrNoPacket
+
+// CaptureAvailability checks for a compatible backend without opening a device.
+func CaptureAvailability() error { return priv.CaptureAvailability() }
 
 const LinuxDBPath = "/var/lib/lastgasp/lastgasp.db"
 const LinuxUnitDir = "/etc/systemd/system"

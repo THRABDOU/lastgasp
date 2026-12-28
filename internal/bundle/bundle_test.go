@@ -93,10 +93,12 @@ func testPacket() capture.Packet {
 // --- round trip ----------------------------------------------------------------
 
 func TestWriteReadRoundTrip(t *testing.T) {
+	packet := testPacket()
+	packet.Profile = "full profile"
 	b := &Bundle{
 		Incident:   testIncident(),
 		Events:     testEvents(),
-		Packets:    []capture.Packet{testPacket()},
+		Packets:    []capture.Packet{packet},
 		HasCapture: true,
 	}
 	opts := Options{Tool: "lastgasp test", Host: HostInfo{Hostname: "pi", OS: "linux"}}
@@ -125,6 +127,9 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	}
 	if !bytes.Equal(back.Packets[0].Data, b.Packets[0].Data) {
 		t.Fatal("the packet changed on the way through the bundle")
+	}
+	if back.Packets[0].Profile != packet.Profile || back.Packets[0].Iface != packet.Iface {
+		t.Fatal("capture profile or interface lost in the bundle")
 	}
 	if len(back.Report) == 0 {
 		t.Fatal("the report is missing")
@@ -248,10 +253,12 @@ func zipText(t *testing.T, data []byte) map[string]string {
 }
 
 func TestRedactedBundleLeaksNothing(t *testing.T) {
+	packet := testPacket()
+	packet.Iface = "PrivateAdapter"
 	b := &Bundle{
 		Incident:   testIncident(),
 		Events:     testEvents(),
-		Packets:    []capture.Packet{testPacket()},
+		Packets:    []capture.Packet{packet},
 		HasCapture: true,
 	}
 	opts := Options{Tool: "lastgasp test", Host: HostInfo{Hostname: "my-pi", OS: "linux"}}
@@ -282,6 +289,7 @@ func TestRedactedBundleLeaksNothing(t *testing.T) {
 	entries := zipText(t, buf.Bytes())
 
 	secrets := []string{
+		"PrivateAdapter",
 		"my-pi",
 		"MySecretWiFi",
 		"aa:bb:cc:dd:ee:ff",

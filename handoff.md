@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. The Windows installer and offline update verifier are implemented. Signing, hardware validation and interactive desktop checks remain open.
+Updated 2026-12-28. The optional Windows Npcap backend is implemented. Live packet capture and installed-driver package checks remain pending.
 
 ## Start here
 
@@ -81,13 +81,19 @@ Build with `LASTGASP_VERSION=0.7.0 sh packaging/linux/build.sh` on Linux with nF
 
 From an elevated terminal in a protected installation directory, use `lastgasp service install` followed by `lastgasp service start`. The service starts automatically at boot under the virtual account `NT SERVICE\LastGasp`. The installing user gets desktop access by default. Use `--operator SID` during installation to designate a different user. Commands include `service status`, `service stop` and `service remove`. Removal preserves the database in `%ProgramData%\LastGasp\data`.
 
-Windows polls IP Helper for adapters, the IPv4 route and resolver addresses. Gateway neighbor state and packet capture are unavailable. The service uses TCP and DNS without raw ICMP. The test suite exercises a live adapter snapshot and simulated service control. Verify a real SCM install and restart, permissions, sleep and network transitions on Windows hardware.
+Windows polls IP Helper for adapters, the IPv4 route and resolver addresses. Gateway neighbor state is unavailable. The service uses TCP and DNS without raw ICMP. The test suite exercises a live adapter snapshot and simulated service control. Verify permissions, sleep and network transitions on Windows hardware.
 
 ## Windows packaging and updates (v0.9)
 
 Build with Inno Setup 6 and the Windows SDK using `packaging/windows/build.ps1 -Version 0.9.0`. Supply the certificate thumbprint in `LASTGASP_CERT_THUMBPRINT` and the 32-byte Ed25519 public key as hex in `LASTGASP_UPDATE_KEY`. The GitHub release workflow reads the public key from the repository variable of the same name. CI uses an unsigned test installer on a disposable Windows runner.
 
 Use `lastgasp update verify ARTIFACT --manifest update.json --signature update.json.sig` before a manual upgrade. The manifest contains `schema` set to `lastgasp.update.v1`, `version` with a leading v, `os`, `arch`, `file` and the lowercase `sha256`. Sign the exact JSON bytes offline with the release key. The detached signature is 64 raw bytes. Use `--rollback` only for an explicitly selected older release. Keep the previous trusted package and back up history before changing versions.
+
+## Windows capture milestone
+
+Baseline [e5a6149](https://github.com/THRABDOU/lastgasp/actions/runs/52341819923) passed all eight CI jobs. The [Windows backend](internal/priv/capture_windows.go) checks the system Npcap DLL on demand and maps IP Helper adapter names to NPF device GUIDs. Linux still uses AF_PACKET. The [source supervisor](internal/daemon/capture.go) keeps the shared ring and disk writer alive across retries, adapter changes and resume. The [service](internal/cli/service_windows.go) honors saved capture settings. Settings requires explicit consent and reports missing dependencies.
+
+Windows amd64 tests passed for invalid libraries, adapter mapping, native packet header decoding, service opt-in, health monitoring with no driver, reconnection, pinned adapter loss, multi-interface PCAPNG and redacted bundles. The committed demo remains byte-identical. The [verification record](docs/release-roadmap.md#windows-npcap-verification) lists commands, test scope and remaining hardware checks. No Npcap driver or Inno Setup compiler was present locally.
 
 ## Release readiness
 

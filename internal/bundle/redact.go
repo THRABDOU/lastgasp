@@ -49,6 +49,9 @@ func Redact(b *Bundle, opts RedactOptions) (*Bundle, error) {
 	// follow replace the same names with the same pseudonyms.
 	for _, p := range b.Packets {
 		q := p
+		if q.Iface != "" {
+			q.Iface = r.Name(q.Iface)
+		}
 		q.Data = r.Frame(p.Data)
 		out.Packets = append(out.Packets, q)
 	}

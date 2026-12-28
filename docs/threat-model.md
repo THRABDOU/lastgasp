@@ -1,12 +1,17 @@
 # Threat model
 
-LastGasp runs on one Linux host, records what it sees about the local network
+LastGasp runs on one Linux or Windows host, records what it sees about the local network
 path, and serves a read-only view of that record on loopback. It has no central
 server and uploads nothing. This document lists what it protects, who might
 attack it, where the trust boundaries are, and which code and tests hold each
 mitigation in place.
 
 ## Assets
+
+Windows packet capture calls a separately installed Npcap library from the
+Windows system directory. The installer ships no driver or capture DLL.
+The service account must have access to the selected device. Packet capture
+is opt-in and shares the Linux recorder's filtering, storage and export path.
 
 | Asset | Where it lives | Why it matters |
 | --- | --- | --- |

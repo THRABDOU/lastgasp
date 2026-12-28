@@ -74,6 +74,11 @@ func serveCommand(operator string, ready func()) *cobra.Command {
 				fmt.Fprintln(cmd.ErrOrStderr(),
 					"lastgasp: the full capture profile keeps every packet in full. It is more data than most incidents need.")
 			}
+			if settings.Capture {
+				if err := platform.CaptureAvailability(); err != nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), "lastgasp: health monitoring will continue.", err)
+				}
+			}
 			if settings.Capture && opts.Capture.DiskBytes > 0 {
 				fmt.Fprintln(cmd.ErrOrStderr(), "lastgasp: rolling disk capture is enabled. Filtered packets are saved even outside incidents.")
 			}

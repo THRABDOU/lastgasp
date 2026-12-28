@@ -21,6 +21,7 @@ These targets guide future development. Older phase documents retain their histo
 | v0.7 | Linux desktop packaging implemented | Test DEB and RPM installation, launcher, systemd startup, notifications, tray fallback, upgrade and removal on clean systems. |
 | v0.8 | Windows service and IP Helper monitoring implemented | Verify service installation, interface changes, sleep, resume, diagnosis and replay on Windows hardware. |
 | v0.9 | Windows installer and offline update verification implemented | Test signed EXE installation on clean x64 systems. Verify startup, signed updates, rollback and uninstall on both platforms. |
+| Windows packet capture | Optional Npcap backend, service and desktop settings implemented | [Verify live Windows packets, recovery and exports](release-roadmap.md#windows-npcap-verification) before claiming parity. |
 | v1.0 | Release preparation in progress | Pass the release checks below. Publish verified downloads, checksums, supported configurations and limitations. |
 
 ## Live Timeline
@@ -113,7 +114,7 @@ Use shared validation for interactive and unattended deployments. Require admini
 
 ## Platform design
 
-The recorder reports host capabilities in status. Use `lastgasp serve --control` for desktop discovery. Linux checks the peer UID on a private Unix socket. Windows limits the named pipe to the recorder account, SYSTEM, administrators and the designated service operator. The dashboard still requires its token. Windows uses IP Helper polling and reports packet capture as unsupported.
+The recorder reports host capabilities in status. Use `lastgasp serve --control` for desktop discovery. Linux checks the peer UID on a private Unix socket. Windows limits the named pipe to the recorder account, SYSTEM, administrators and the designated service operator. The dashboard still requires its token. Windows uses IP Helper polling. The capture status reports actual packet source availability and errors.
 
 Evaluate Wails first. Verify WebView dependencies, packaged size, memory, keyboard accessibility and reduced motion on both platforms before committing to the framework. Run the desktop as the signed-in user. Keep required network privileges in the background service.
 
@@ -121,7 +122,7 @@ Evaluate Wails first. Verify WebView dependencies, packaged size, memory, keyboa
 | --- | --- | --- |
 | Service and events | systemd, netlink, existing watchers | Windows Service, IP Helper, WLAN and power events |
 | Local control | Unix socket with peer identity and permissions | Named pipe with access controls and client identity |
-| Capture | Existing AF_PACKET backend | Evaluate Pktmon and optional Npcap. Check coverage, driver requirements and redistribution rights before shipping. |
+| Capture | Existing AF_PACKET backend | Separately installed Npcap for Ethernet-format adapters. No driver redistribution. |
 | Distribution | AMD64 DEB and RPM, test ARM64 separately | x64 installer first, ARM64 after validation |
 
 Keep browser access read-only. Put privileged actions behind a versioned local interface with authentication and per-operation authorization. Test separate users, pre-login startup, desktop reconnection and access denial. Preserve settings and history on upgrade. Offer explicit data retention choices on removal.

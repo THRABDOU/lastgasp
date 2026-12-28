@@ -113,14 +113,16 @@ type captureManager struct {
 	now   func() time.Time
 	store *store.Store
 
-	mu       sync.Mutex
-	running  bool
-	iface    string
-	promisc  bool
-	files    int64
-	errors   uint64
-	lastErr  string
-	lastDrop uint64
+	mu          sync.Mutex
+	running     bool
+	iface       string
+	promisc     bool
+	files       int64
+	errors      uint64
+	lastErr     string
+	lastDrop    uint64
+	sourceError string
+	lastGap     time.Time
 
 	// frozen remembers the last window written per incident, so an incident
 	// that is updated while it closes is written once per change.
@@ -181,6 +183,9 @@ func (m *captureManager) status() CaptureStatus {
 		LastError:   m.lastErr,
 		KernelDrop:  m.lastDrop,
 	}
+	if m.sourceError != "" {
+		st.LastError = m.sourceError
+	}
 	if m.disk != nil {
 		status := m.disk.Status()
 		st.Disk = &status
@@ -198,90 +203,128 @@ func (m *captureManager) fail(err error) {
 	m.mu.Unlock()
 }
 
-// runCapture reads frames until the context is done. It is the only place
-// that touches the privileged socket.
-func (d *Daemon) runCapture(ctx context.Context, src CaptureSource) {
-	if src == nil {
-		var err error
-		src, err = d.openCaptureSocket(ctx)
-		if err != nil {
-			d.capture.fail(err)
-			return
+// A name alone cannot distinguish a replaced Windows device or a handle
+// left open across a suspend and resume.
+type captureTarget struct {
+	name, device string
+	index        int
+	resumes      uint64
+}
+
+func (d *Daemon) captureTarget() captureTarget {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	name := d.capture.cfg.Interface
+	if name == "" {
+		name = d.activeIface
+	}
+	if name != "" {
+		if adapter := d.snap.Active(name); adapter != nil && adapter.Up {
+			return captureTarget{adapter.Name, adapter.CaptureID, adapter.Index, d.resumes}
 		}
 	}
-	defer src.Close()
+	return captureTarget{}
+}
 
-	// A blocking read has to be interrupted when the daemon stops: closing
-	// the source is the only portable way to do it.
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
+// Only the packet source is restarted. The ring, disk writer, incident
+// freezer and probe scheduler survive an open or read failure.
+func (d *Daemon) runCapture(ctx context.Context, src CaptureSource) {
+	if src != nil {
+		if err := d.readCapture(ctx, src, captureTarget{}); err != nil {
+			d.capture.fail(err)
+		}
+		return
+	}
+	m := d.capture
+	for ctx.Err() == nil {
+		target := d.captureTarget()
+		var err error
+		switch {
+		case target.name == "":
+			err = errors.New("capture: waiting for an active network adapter")
+			if m.cfg.Interface != "" {
+				err = fmt.Errorf("capture: waiting for adapter %q", m.cfg.Interface)
+			}
+		case d.opts.Host.Capabilities.Capture == "unsupported":
+			err = errors.New("capture: packet capture is unavailable on this platform")
+		default:
+			src, err = d.opts.Host.OpenCapture(target.name, m.cfg.Promiscuous)
+			if err == nil {
+				err = d.readCapture(ctx, src, target)
+				if err == nil {
+					continue
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		m.mu.Lock()
+		if m.sourceError != err.Error() {
+			m.errors++
+			m.sourceError = err.Error()
+		}
+		m.lastGap = d.now()
+		m.mu.Unlock()
+		delay := d.opts.WatchRetry
+		if target.name == "" {
+			delay = min(d.opts.MonitorInterval, 500*time.Millisecond)
+		}
 		select {
 		case <-ctx.Done():
-			_ = src.Close()
-		case <-done:
+			return
+		case <-time.After(delay):
 		}
+	}
+}
+
+func (d *Daemon) readCapture(ctx context.Context, src CaptureSource, target captureTarget) error {
+	m := d.capture
+	var once sync.Once
+	closeSource := func() { once.Do(func() { _ = src.Close() }) }
+	stop := context.AfterFunc(ctx, closeSource)
+	defer stop()
+	defer closeSource()
+	m.mu.Lock()
+	m.running = true
+	m.iface = src.Iface()
+	m.sourceError = ""
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.running = false
+		m.mu.Unlock()
 	}()
 
-	d.capture.mu.Lock()
-	d.capture.running = true
-	d.capture.iface = src.Iface()
-	d.capture.mu.Unlock()
-
-	for {
+	var drops uint64
+	for ctx.Err() == nil {
 		data, at, err := src.Read()
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, os.ErrClosed) {
-				break
+		if counter, ok := src.(interface{ KernelDrops() uint64 }); ok {
+			if total := counter.KernelDrops(); total > drops {
+				m.mu.Lock()
+				m.lastDrop += total - drops
+				m.mu.Unlock()
+				drops = total
 			}
-			if errors.Is(err, platform.ErrNoPacket) {
-				// The socket read timed out: a normal way to notice that
-				// the daemon wants to stop. Look at the context and retry.
-				continue
-			}
-			d.capture.fail(err)
-			// A read error that repeats would spin; a short pause keeps the
-			// recorder alive without hiding the problem.
-			select {
-			case <-ctx.Done():
-				break
-			case <-time.After(200 * time.Millisecond):
-			}
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if target.name != "" && target != d.captureTarget() {
+			m.mu.Lock()
+			m.lastGap = d.now()
+			m.mu.Unlock()
+			return nil
+		}
+		if errors.Is(err, platform.ErrNoPacket) {
 			continue
+		}
+		if err != nil {
+			return err
 		}
 		d.captureFrame(data, at, src.Iface())
 	}
-
-	d.capture.mu.Lock()
-	d.capture.running = false
-	d.capture.mu.Unlock()
-}
-
-// openCaptureSocket waits for the active interface and opens the packet
-// socket on it.
-func (d *Daemon) openCaptureSocket(ctx context.Context) (CaptureSource, error) {
-	if d.opts.Host.Capabilities.Capture == "unsupported" {
-		return nil, errors.New("capture: packet capture is unavailable on this platform")
-	}
-	iface := d.capture.cfg.Interface
-	for iface == "" {
-		d.mu.RLock()
-		iface = d.activeIface
-		d.mu.RUnlock()
-		if iface != "" {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
-	sock, err := d.opts.Host.OpenCapture(iface, d.capture.cfg.Promiscuous)
-	if err != nil {
-		return nil, fmt.Errorf("capture: %w", err)
-	}
-	return sock, nil
+	return nil
 }
 
 // captureFrame applies the profile to one frame and stores what is worth
@@ -463,12 +506,9 @@ func (d *Daemon) captureIncident(ctx context.Context, inc store.Incident) {
 	}
 	defer os.Remove(f.Name())
 	opts := capture.PcapngOptions{
-		Interface: d.capture.cfg.Interface,
+		Interface: freeze.Packets[0].Iface,
 		Comment:   fmt.Sprintf("LastGasp incident %s (%s)", inc.ID, inc.Layer),
 		Filter:    d.capture.cfg.Profile.String() + " profile",
-	}
-	if opts.Interface == "" {
-		opts.Interface = freeze.Packets[0].Iface
 	}
 	if err := capture.WritePcapng(f, freeze.Packets, opts); err != nil {
 		f.Close()
@@ -489,6 +529,16 @@ func (d *Daemon) captureIncident(ctx context.Context, inc store.Incident) {
 		return
 	}
 	note := freeze.Note()
+	d.capture.mu.Lock()
+	gap := d.capture.lastGap
+	d.capture.mu.Unlock()
+	interrupted := !gap.IsZero() && !gap.Before(from) && !gap.After(to)
+	if interrupted {
+		if note != "" {
+			note += ". "
+		}
+		note += "packet capture was interrupted during this window"
+	}
 	if early {
 		if note != "" {
 			note += ". "
@@ -504,7 +554,7 @@ func (d *Daemon) captureIncident(ctx context.Context, inc store.Incident) {
 		From:       freeze.From,
 		To:         freeze.To,
 		Packets:    len(freeze.Packets),
-		Truncated:  freeze.Capped || early,
+		Truncated:  freeze.Capped || early || interrupted,
 		CutNote:    note,
 		CreatedAt:  d.now(),
 	}

@@ -27,15 +27,17 @@ const (
 
 // Iface is one network interface as the kernel sees it.
 type Iface struct {
-	Name     string   `json:"name"`
-	Index    int      `json:"index"`
-	Up       bool     `json:"up"`      // administratively up
-	Carrier  bool     `json:"carrier"` // link beat / operstate up
-	MAC      string   `json:"mac,omitempty"`
-	MTU      int      `json:"mtu,omitempty"`
-	Wireless bool     `json:"wireless,omitempty"`
-	Loopback bool     `json:"loopback,omitempty"`
-	Addrs    []string `json:"addrs,omitempty"` // CIDR prefixes
+	// CaptureID is an OS device identity. Keep it out of serialized snapshots.
+	CaptureID string   `json:"-"`
+	Name      string   `json:"name"`
+	Index     int      `json:"index"`
+	Up        bool     `json:"up"`      // administratively up
+	Carrier   bool     `json:"carrier"` // link beat / operstate up
+	MAC       string   `json:"mac,omitempty"`
+	MTU       int      `json:"mtu,omitempty"`
+	Wireless  bool     `json:"wireless,omitempty"`
+	Loopback  bool     `json:"loopback,omitempty"`
+	Addrs     []string `json:"addrs,omitempty"` // CIDR prefixes
 }
 
 // DefaultRoute is the IPv4 default route, if there is one.

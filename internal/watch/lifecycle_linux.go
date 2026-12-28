@@ -8,6 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func awakeDuration(mono time.Duration) time.Duration { return mono }
+
 // bootDuration reads CLOCK_BOOTTIME: monotonic time that keeps counting while
 // the machine is suspended. Its divergence from CLOCK_MONOTONIC is the exact
 // amount of time the machine spent asleep.

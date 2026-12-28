@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,9 +14,122 @@ import (
 	"github.com/lanpus/lastgasp/internal/capture"
 	"github.com/lanpus/lastgasp/internal/detect"
 	"github.com/lanpus/lastgasp/internal/event"
+	"github.com/lanpus/lastgasp/internal/platform"
 	"github.com/lanpus/lastgasp/internal/probe"
 	"github.com/lanpus/lastgasp/internal/store"
+	"github.com/lanpus/lastgasp/internal/watch"
 )
+
+type reconnectSource struct {
+	iface  string
+	fail   bool
+	closed atomic.Bool
+}
+
+func (s *reconnectSource) Iface() string { return s.iface }
+func (s *reconnectSource) Close() error {
+	s.closed.Store(true)
+	return nil
+}
+func (s *reconnectSource) Read() ([]byte, time.Time, error) {
+	if s.fail {
+		return nil, time.Time{}, errors.New("adapter disconnected")
+	}
+	time.Sleep(5 * time.Millisecond)
+	return nil, time.Time{}, platform.ErrNoPacket
+}
+
+func TestCaptureReopensAfterFailureAndAdapterChange(t *testing.T) {
+	opts := fastOptions(t)
+	opts.Capture.Enabled = true
+	host := platform.Native()
+	host.Capabilities.Capture = "test"
+	opts.Host = &host
+	opened := make(chan *reconnectSource, 10)
+	var attempts int
+	host.OpenCapture = func(name string, promisc bool) (platform.FrameSource, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, errors.New("permission denied")
+		}
+		src := &reconnectSource{iface: name, fail: attempts == 2}
+		opened <- src
+		return src, nil
+	}
+	r := startDaemon(t, opts)
+	next := func(want string) *reconnectSource {
+		t.Helper()
+		select {
+		case src := <-opened:
+			if src.iface != want {
+				t.Fatalf("opened %q, want %q", src.iface, want)
+			}
+			return src
+		case <-time.After(3 * time.Second):
+			t.Fatal("capture did not reopen")
+			return nil
+		}
+	}
+	failed := next("eth0")
+	first := next("eth0")
+	if !failed.closed.Load() || r.d.capture.status().Errors < 2 {
+		t.Fatal("failed handle or open error was lost")
+	}
+	snap := baseSnap()
+	snap.Interfaces[0].Name = "Wi-Fi"
+	snap.DefaultRoute.Iface = "Wi-Fi"
+	opts.Snapshotter.(*fakeSnapshotter).set(snap)
+	second := next("Wi-Fi")
+	if !first.closed.Load() {
+		t.Fatal("old adapter retained after route change")
+	}
+	snap.Interfaces = append([]watch.Iface(nil), snap.Interfaces...)
+	snap.Interfaces[0].CaptureID = "replacement"
+	opts.Snapshotter.(*fakeSnapshotter).set(snap)
+	third := next("Wi-Fi")
+	if !second.closed.Load() {
+		t.Fatal("old handle retained after replacement")
+	}
+	now := time.Now()
+	watch.EmitJump(watch.Jump{Kind: watch.JumpSuspend, From: now.Add(-time.Second), To: now, Duration: time.Second}, r.d.emit)
+	fourth := next("Wi-Fi")
+	if !third.closed.Load() {
+		t.Fatal("old handle retained after resume")
+	}
+	if err := r.stop(t); err != nil || !fourth.closed.Load() {
+		t.Fatalf("shutdown: %v", err)
+	}
+}
+
+func TestCapturePinnedAdapterDisconnectionKeepsProbesRunning(t *testing.T) {
+	opts := fastOptions(t)
+	opts.Capture = CaptureConfig{Enabled: true, Interface: "eth0"}
+	host := platform.Native()
+	host.Capabilities.Capture = "test"
+	opts.Host = &host
+	host.OpenCapture = func(name string, _ bool) (platform.FrameSource, error) {
+		if name != "eth0" {
+			return nil, errors.New("wrong adapter")
+		}
+		return &reconnectSource{iface: name}, nil
+	}
+	r := startDaemon(t, opts)
+	waitFor(t, 3*time.Second, "capture startup", func() bool { return r.d.capture.status().Running })
+	snap := baseSnap()
+	snap.Interfaces[0].Up = false
+	snap.Interfaces = append(snap.Interfaces, watch.Iface{Name: "other", Up: true, Carrier: true})
+	snap.DefaultRoute.Iface = "other"
+	opts.Snapshotter.(*fakeSnapshotter).set(snap)
+	waitFor(t, 3*time.Second, "pinned adapter loss with working probes", func() bool {
+		status := r.d.Status(context.Background())
+		return !status.Capture.Running && strings.Contains(status.Capture.LastError, "eth0") && status.Probes["internet"].OK > 0
+	})
+	opts.Snapshotter.(*fakeSnapshotter).set(baseSnap())
+	waitFor(t, 3*time.Second, "pinned adapter return", func() bool {
+		status := r.d.capture.status()
+		return status.Running && status.Interface == "eth0" && status.LastError == ""
+	})
+}
 
 // fakeCaptureSource hands frames to the daemon, one after the other.
 type fakeCaptureSource struct {

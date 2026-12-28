@@ -1,6 +1,6 @@
 # LastGasp — Roadmap to the first public release
 
-> This checklist covers the Linux preview. Follow the [desktop roadmap](desktop-roadmap.md) for the proposed Windows and Linux milestones through v1.0 and the [engineering handoff](../handoff.md) for the next task.
+> This checklist covers Linux and [Windows Npcap verification](#windows-npcap-verification). Follow the [desktop roadmap](desktop-roadmap.md) and [engineering handoff](../handoff.md) for the remaining checks.
 
 **Goal:** turn the current working recorder and ABYSSAL interface into a release that people can install, trust and use independently.
 
@@ -179,6 +179,35 @@ After reviewing the service and completing the reboot test, use `sudo lastgasp u
 ## 4. Verify packet evidence and redaction
 
 **Why this matters:** evidence and reliable diagnosis are the project's primary differentiators. A real incident file needs to be readable by someone who never had access to the original recorder.
+
+### Windows Npcap verification
+
+**2026-12-28, Windows amd64.** The starting commit was [e5a6149](https://github.com/THRABDOU/lastgasp/actions/runs/52341819923). The machine had no Npcap service, driver, registry entry or system DLL. The local Windows installer compiler was also absent. The tests below used temporary files and isolated fixtures. No live Windows packets were recorded.
+
+| Check | Command and result |
+| --- | --- |
+| Native error handling | `go test -count=1 ./internal/priv ./internal/cli ./internal/capture ./internal/bundle ./internal/config` passed. Coverage includes missing and invalid DLLs, GUID mapping, malformed headers, timestamp conversion, buffer copying, service opt-in, consent, multi-adapter PCAPNG and redaction. |
+| Recovery | `go test -count=5 -run 'TestCaptureReopens\|TestCapturePinned' ./internal/daemon` passed. Injected source errors, loss of a pinned adapter, route changes, device replacement and resume exercised the supervisor. |
+| Missing driver | `go test -count=1 -run TestMissingNpcapKeepsHealthMonitoring ./internal/daemon` passed with the actual Windows loader, simulated probes and no packet source. The ring stayed empty. |
+| Offline use | `dist\lastgasp-npcap.exe open examples/demo.gasp --packets` replayed the committed sample. `setup --config dist\npcap-preview.toml --mode health` showed `capture = false`. The same preview with `--mode minimal --consent` returned Npcap installation guidance. |
+| Builds | `go build -buildvcs=false -trimpath -o dist/lastgasp-npcap.exe ./cmd/lastgasp` and `go -C desktop build -tags production -ldflags "-H windowsgui" -o ../dist/lastgasp-npcap-desktop.exe .` passed. Linux amd64 cross-build passed with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`. |
+| Regression checks | `go test -count=1 ./...`, `go vet ./...`, `go -C desktop test -tags production ./...`, `npm.cmd --prefix web test` and `npm.cmd --prefix web run build` passed locally. |
+
+**Pending on an authorized Windows test machine.** Use a disposable x64 host with a dedicated test adapter. Keep raw frames, tokens and incident bundles private. Record the commit, Windows build, Npcap version, adapter type, service account, profile, timestamps, packet counts and any gaps.
+
+1. Install the LastGasp package alone. Verify health-only startup, disabled packet choices with setup guidance and offline replay. Enable capture in a test configuration and confirm that the service continues monitoring with a clear error and zero packets. Check the install directory for driver or DLL files.
+2. Install Npcap separately under your own license. Repeat package install, upgrade and removal. Confirm the existing Npcap installation survives unchanged. Verify service startup with capture disabled before enabling it. Check `Get-Service npcap`, `Get-NetAdapter` and `lastgasp status`. Test the service identity separately from the foreground user. With capture permission denied, expect health probes to continue and a visible error.
+3. Select an Ethernet-format adapter and `minimal` in Settings, confirm consent, save and restart the service. Check `capture.running`, the selected interface, `capture.ring.kept` and drop counters. Use a controlled DNS lookup, a DHCP renewal on the isolated adapter and TCP connections to a local test server. Verify DNS and DHCP frames, TCP SYN/FIN/RST headers and the absence of ordinary TCP payloads in Wireshark. Repeat with explicit `full` consent and a known harmless test payload.
+4. Cause a controlled failure of a monitored test endpoint, restore it and wait for the configured post-recovery window. Inspect the frozen file under `%ProgramData%\LastGasp\data\evidence` and compare timestamps with the independent event log. Check the lead-up and recovery packets, adapter labels, original lengths and any cut notes.
+5. Disconnect and reconnect the adapter, switch routes, suspend and resume, then restart the service. Check that pinned capture waits for the chosen device, automatic capture follows the monitored interface, retries recover and the recorder reports gaps. Repeat with a small disk budget, verify rotation and segment recovery, and confirm the configured bounds and evidence protection.
+6. In an authorized elevated terminal, set `$db = "$env:ProgramData\LastGasp\data\lastgasp.db"` and select the incident ID from `lastgasp incidents --db $db`. Set `$id` to that value and run the commands below. Inspect both PCAPNG files and the redacted report for original MAC and IP addresses, adapter names, DNS names and DHCP identifiers. Confirm the redacted file preserves packet lengths and removes DHCP payloads. Full captures may still contain sensitive payloads.
+
+```powershell
+lastgasp export $id --db $db --out case.gasp
+lastgasp export $id --db $db --out case-redacted.gasp --redact
+lastgasp open case.gasp --packets
+lastgasp open case-redacted.gasp --packets
+```
 
 ### Capture and export an actual incident
 
@@ -474,6 +503,7 @@ Keep a small number of active tasks. Prefer improvements that strengthen the acc
 | Physical network and systemd tests | Scenario outcomes and sanitized logs | Pending |
 | Power-loss recovery and storage limits | Failure-injection results, measured recovery bounds and storage-budget tests | Pending |
 | Real Wireshark and redaction review | Sanitized results and replay comparison | Pending |
+| Windows Npcap parity | Installed-driver tests, hardware capture, PCAPNG inspection and redacted replay | Pending |
 | ABYSSAL visual/accessibility QA | Screenshot matrix and findings | Pending |
 | Ten external tester attempts | Feedback summaries and issue links | Pending |
 | Package and rootless replay validation | Checksum output and installation records | Pending |

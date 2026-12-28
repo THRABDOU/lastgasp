@@ -46,7 +46,8 @@ func platformSnapshot(ctx context.Context) (Snapshot, error) {
 func (s *Snapshot) addAdapter(a *windows.IpAdapterAddresses, index uint32) {
 	up := a.OperStatus == windows.IfOperStatusUp
 	iface := Iface{
-		Name: windows.UTF16PtrToString(a.FriendlyName), Index: int(a.IfIndex),
+		CaptureID: windows.BytePtrToString(a.AdapterName),
+		Name:      windows.UTF16PtrToString(a.FriendlyName), Index: int(a.IfIndex),
 		Up: up, Carrier: up, MTU: int(a.Mtu), Loopback: a.IfType == windows.IF_TYPE_SOFTWARE_LOOPBACK,
 		Wireless: a.IfType == windows.IF_TYPE_IEEE80211,
 	}

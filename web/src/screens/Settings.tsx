@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 
 type Draft = {
-  Preset: string; Mode: string; Interface: string; Targets: string; Apps: string; DNS: string;
+  Preset: string; Mode: string; Interface: string; CaptureInterface: string; Targets: string; Apps: string; DNS: string;
   RAM: number; Disk: number; Segment: number; Reserve: number; History: number;
   Consent: boolean; Cleanup: boolean;
 };
 
 type Plan = {
   Draft: Draft; Path: string; Interfaces: string[] | null; FreeMiB: number; CaptureAvailable: boolean;
-  MemoryMiB: number; Recommendation: string; FirstRun: boolean;
+  MemoryMiB: number; Recommendation: string; FirstRun: boolean; CaptureIssue: string;
 };
 
 declare global {
@@ -95,6 +95,7 @@ export default function Settings() {
         </fieldset>
         <fieldset disabled={busy}>
           <legend>Privacy and storage</legend>
+          {!plan.CaptureAvailable && <p role="status">{plan.CaptureIssue} Health monitoring remains available.</p>}
           <label>Recording<select value={d.Mode} onChange={e => change({ Mode: e.target.value, Consent: false })}>
             <option value="health">Health only</option>
             <option disabled={!plan.CaptureAvailable} value="minimal">Diagnostic packets</option>
@@ -112,6 +113,11 @@ export default function Settings() {
             {Object.keys(profiles).map(name => <option key={name}>{name}</option>)}
           </select></label>
           {d.Mode !== "health" && <>
+            <label>Capture adapter<select value={d.CaptureInterface} onChange={e => change({ CaptureInterface: e.target.value })}>
+              <option value="">Follow monitored interface</option>
+              {d.CaptureInterface && !plan.Interfaces?.includes(d.CaptureInterface) && <option value={d.CaptureInterface}>{d.CaptureInterface} (disconnected)</option>}
+              {(plan.Interfaces || []).map(name => <option key={name}>{name}</option>)}
+            </select></label>
             <label className="wide"><input type="checkbox" required checked={d.Consent} onChange={e => change({ Consent: e.target.checked })} />
               I’m authorized to capture traffic. Diagnostic packets can reveal DNS queries. Full packets may contain sensitive payloads.</label>
             {limit("RAM", "Packet RAM · MiB")}

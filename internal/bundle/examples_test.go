@@ -164,7 +164,7 @@ func demoBundle() (*Bundle, Options) {
 	otherDNS := netip.MustParseAddr("8.8.8.8")
 
 	packet := func(sec float64, frame []byte, note string) capture.Packet {
-		return capture.Packet{At: at(sec), Data: frame, OrigLen: len(frame), Iface: iface, Note: note}
+		return capture.Packet{At: at(sec), Data: frame, OrigLen: len(frame), Iface: iface, Note: note, Profile: "minimal profile"}
 	}
 	packets := []capture.Packet{
 		// ARP: who has the gateway?

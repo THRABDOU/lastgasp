@@ -2,11 +2,40 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lanpus/lastgasp/internal/config"
 	"golang.org/x/sys/windows/svc"
 )
+
+func TestWindowsServiceCaptureOptIn(t *testing.T) {
+	t.Setenv("ProgramData", t.TempDir())
+	t.Setenv("LASTGASP_DB", "")
+	for _, enabled := range []bool{false, true} {
+		if enabled {
+			if err := config.Update(config.DefaultPath(), []byte("capture = true\ncapture_profile = 'minimal'\ncapture_iface = 'Wi-Fi'\n")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := serveCommand("", nil)
+		if err := cmd.ParseFlags(serviceArgs()); err != nil {
+			t.Fatal(err)
+		}
+		_, opts, err := resolveSettings(cmd)
+		if err != nil || opts.Capture.Enabled != enabled || !opts.NoICMP || opts.DBPath != filepath.Join(serviceData(), "lastgasp.db") {
+			t.Fatalf("service settings: %+v, %v", opts, err)
+		}
+		if enabled && opts.Capture.Interface != "Wi-Fi" {
+			t.Fatal("saved capture adapter was ignored")
+		}
+	}
+	if _, err := os.Stat(serviceData()); !os.IsNotExist(err) {
+		t.Fatal("resolving settings created the service database")
+	}
+}
 
 func TestWindowsServiceLifecycle(t *testing.T) {
 	requests := make(chan svc.ChangeRequest, 1)

@@ -128,9 +128,13 @@ func Write(w io.Writer, b *Bundle, opts Options) error {
 	}
 	var captureBuf bytes.Buffer
 	if b.HasCapture {
+		var filter string
+		if len(b.Packets) > 0 {
+			filter = b.Packets[0].Profile
+		}
 		if err := capture.WritePcapng(&captureBuf, b.Packets, capture.PcapngOptions{
 			Comment:   fmt.Sprintf("LastGasp incident %s", b.Incident.ID),
-			Filter:    "minimal profile",
+			Filter:    filter,
 			Interface: firstIface(b.Packets),
 		}); err != nil {
 			return fmt.Errorf("bundle: encode capture: %w", err)

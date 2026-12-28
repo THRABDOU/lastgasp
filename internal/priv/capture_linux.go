@@ -24,6 +24,9 @@ var ErrCaptureUnavailable = errors.New("priv: packet capture is not available to
 // capture failure: the caller simply tries again.
 var ErrNoPacket = errors.New("priv: no packet")
 
+// The actual socket open checks the process's CAP_NET_RAW permission.
+func CaptureAvailability() error { return nil }
+
 // CaptureSocket reads raw Ethernet frames from one interface.
 //
 // It is deliberately the only privileged piece of the capture path: it opens

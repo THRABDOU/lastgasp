@@ -17,6 +17,7 @@ import (
 
 type Draft struct {
 	Preset, Mode, Interface, Targets, Apps, DNS string
+	CaptureInterface                            string
 	RAM, Disk, Segment, Reserve, History        int64
 	Consent, Cleanup                            bool
 }
@@ -30,6 +31,7 @@ type Plan struct {
 	Recommendation   string
 	FirstRun         bool
 	CaptureAvailable bool
+	CaptureIssue     string
 	original         []byte
 }
 
@@ -46,7 +48,8 @@ func Setup(path string) (Plan, error) {
 	}
 	d := Draft{
 		Preset: s.Preset, Mode: "health", Interface: s.Iface,
-		Targets: strings.Join(s.Targets, ", "), Apps: strings.Join(s.AppTargets, ", "),
+		CaptureInterface: s.CaptureIface,
+		Targets:          strings.Join(s.Targets, ", "), Apps: strings.Join(s.AppTargets, ", "),
 		DNS: s.DNSName, RAM: int64(s.RingBytes) >> 20, Disk: int64(s.RollingDisk) >> 20,
 		Segment: int64(s.SegmentSize) >> 20, Reserve: 256, History: 90,
 	}
@@ -64,7 +67,12 @@ func Setup(path string) (Plan, error) {
 			d.History = int64(p.RollupAge / (24 * time.Hour))
 		}
 	}
-	p := Plan{Path: path, Draft: d, original: data, CaptureAvailable: platform.Native().Capabilities.Capture != "unsupported"}
+	p := Plan{Path: path, Draft: d, original: data}
+	if err := platform.CaptureAvailability(); err != nil {
+		p.CaptureIssue = err.Error()
+	} else {
+		p.CaptureAvailable = true
+	}
 	p.FirstRun = len(data) == 0
 	p.MemoryMiB = platform.MemoryMiB()
 	if devices, err := net.Interfaces(); err == nil {
@@ -114,10 +122,14 @@ func (p *Plan) Review(d Draft) error {
 	s.Targets, s.AppTargets = endpoints(d.Targets), endpoints(d.Apps)
 	s.Capture = d.Mode != "health"
 	if s.Capture {
+		if !p.CaptureAvailable && p.CaptureIssue != "" {
+			return errors.New(p.CaptureIssue)
+		}
 		if !p.CaptureAvailable || !d.Consent || (d.Mode != "minimal" && d.Mode != "full") {
 			return errors.New("packet capture requires platform support and explicit consent")
 		}
 		s.CaptureProfile = d.Mode
+		s.CaptureIface = d.CaptureInterface
 		if d.Disk > 0 && p.FreeMiB > 0 && uint64(d.Disk+d.Reserve) >= p.FreeMiB {
 			return errors.New("rolling capture and reserve exceed available space")
 		}

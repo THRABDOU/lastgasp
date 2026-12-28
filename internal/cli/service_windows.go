@@ -111,6 +111,12 @@ func serviceData() string {
 	return filepath.Join(filepath.Dir(config.DefaultPath()), "data")
 }
 
+func serviceArgs() []string {
+	// Capture is opt-in through the machine configuration. Keep the service
+	// database under its protected data directory.
+	return []string{"--control", "--db", filepath.Join(serviceData(), "lastgasp.db"), "--no-icmp"}
+}
+
 func prepareServiceData() error {
 	sid, _, _, err := windows.LookupSID("", serviceAccount)
 	if err != nil {
@@ -193,7 +199,7 @@ func (r windowsRecorder) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 		}
 		cmd := serveCommand(r.operator, signalReady)
 		cmd.SilenceErrors, cmd.SilenceUsage = true, true
-		cmd.SetArgs([]string{"--control", "--db", filepath.Join(serviceData(), "lastgasp.db"), "--capture=false", "--no-icmp"})
+		cmd.SetArgs(serviceArgs())
 		done <- cmd.ExecuteContext(ctx)
 	}()
 	for {

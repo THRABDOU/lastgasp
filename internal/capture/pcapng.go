@@ -37,8 +37,19 @@ func WritePcapng(w io.Writer, pkts []Packet, opts PcapngOptions) error {
 	if err != nil {
 		return err
 	}
+	// A frozen window may span an adapter change. Keep the correct interface
+	// ID for each packet instead of attributing the whole window to the first.
+	interfaces := map[string]int{opts.Interface: 0, "": 0}
 	for _, p := range pkts {
-		if err := writePacket(nw, p); err != nil {
+		id, exists := interfaces[p.Iface]
+		if !exists {
+			id, err = nw.AddInterface(ethernetInterface(p.Iface, opts.Filter))
+			if err != nil {
+				return fmt.Errorf("capture: add interface: %w", err)
+			}
+			interfaces[p.Iface] = id
+		}
+		if err := writePacket(nw, p, id); err != nil {
 			return err
 		}
 	}
@@ -55,19 +66,11 @@ func newPcapngWriter(w io.Writer, opts PcapngOptions) (*pcapgo.NgWriter, error) 
 	// runtime.GOOS and runtime.GOARCH, which would make the file bytes depend
 	// on the machine that wrote them. An incident capture is evidence, and the
 	// same incident must hash the same everywhere.
-	iface := pcapgo.NgInterface{
-		Name:                opts.Interface,
-		Filter:              opts.Filter,
-		Description:         "LastGasp flight recorder capture",
-		LinkType:            layers.LinkTypeEthernet,
-		SnapLength:          0, // unlimited
-		TimestampResolution: 9, // nanoseconds, matching time.Time
-	}
+	iface := ethernetInterface(opts.Interface, opts.Filter)
 	section := pcapgo.NgSectionInfo{
 		Application: opts.Application,
 		Comment:     opts.Comment,
 	}
-
 	nw, err := pcapgo.NewNgWriterInterface(w, iface, pcapgo.NgWriterOptions{SectionInfo: section})
 	if err != nil {
 		return nil, fmt.Errorf("capture: write pcapng header: %w", err)
@@ -75,11 +78,23 @@ func newPcapngWriter(w io.Writer, opts PcapngOptions) (*pcapgo.NgWriter, error) 
 	return nw, nil
 }
 
-func writePacket(nw *pcapgo.NgWriter, p Packet) error {
+func ethernetInterface(name, filter string) pcapgo.NgInterface {
+	return pcapgo.NgInterface{
+		Name:                name,
+		Filter:              filter,
+		Description:         "LastGasp flight recorder capture",
+		LinkType:            layers.LinkTypeEthernet,
+		SnapLength:          0, // unlimited
+		TimestampResolution: 9, // nanoseconds, matching time.Time
+	}
+}
+
+func writePacket(nw *pcapgo.NgWriter, p Packet, id int) error {
 	ci := gopacket.CaptureInfo{
-		Timestamp:     p.At,
-		CaptureLength: len(p.Data),
-		Length:        max(p.OrigLen, len(p.Data)),
+		InterfaceIndex: id,
+		Timestamp:      p.At,
+		CaptureLength:  len(p.Data),
+		Length:         max(p.OrigLen, len(p.Data)),
 	}
 	if err := nw.WritePacket(ci, p.Data); err != nil {
 		return fmt.Errorf("capture: write pcapng packet: %w", err)
@@ -124,10 +139,19 @@ func visitPcapng(r io.Reader, visit func(Packet)) (err error) {
 		if err != nil {
 			return fmt.Errorf("capture: read pcapng packet: %w", err)
 		}
+		iface, err := nr.Interface(ci.InterfaceIndex)
+		if err != nil {
+			return fmt.Errorf("capture: read interface: %w", err)
+		}
 		p := Packet{
+			Iface:   iface.Name,
 			At:      ci.Timestamp,
 			Data:    data,
 			OrigLen: ci.Length,
+		}
+		switch iface.Filter {
+		case ProfileNameMinimal + " profile", ProfileNameFull + " profile":
+			p.Profile = iface.Filter
 		}
 		if p.OrigLen < len(p.Data) {
 			p.OrigLen = len(p.Data)

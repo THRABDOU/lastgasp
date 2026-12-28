@@ -105,7 +105,7 @@ func RunLifecycle(ctx context.Context, opts LifecycleOptions, emit func(event.Ev
 		start := now()
 		read = func() ClockReading {
 			w := now()
-			r := ClockReading{Wall: w, Mono: w.Sub(start)}
+			r := ClockReading{Wall: w, Mono: awakeDuration(w.Sub(start))}
 			if boot, ok := bootDuration(); ok {
 				r.Boot, r.BootKnown = boot, true
 			}

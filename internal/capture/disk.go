@@ -239,7 +239,7 @@ func (d *DiskWriter) write(p Packet) error {
 	if d.active.bytes+size > d.cfg.SegmentBytes {
 		return errors.New("capture: frame larger than disk segment")
 	}
-	if err := writePacket(d.writer, p); err != nil {
+	if err := writePacket(d.writer, p, 0); err != nil {
 		return err
 	}
 	d.active.bytes += size

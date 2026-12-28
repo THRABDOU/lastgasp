@@ -166,6 +166,8 @@ export default function Now({ status, watching, reconnect, onUnauthorized, navig
               <>
                 <dt>Capture</dt>
                 <dd>{status.capture.running ? "Running" : status.capture.enabled ? "Stopped" : "Disabled"}</dd>
+                {status.capture.interface && <><dt>Capture adapter</dt><dd>{status.capture.interface}</dd></>}
+                {!status.capture.running && status.capture.last_error && <><dt>Capture issue</dt><dd>{status.capture.last_error}</dd></>}
                 <dt>Ring packets</dt>
                 <dd>{status.capture.ring?.packets ?? "—"}</dd>
                 <dt>Kernel drops</dt>

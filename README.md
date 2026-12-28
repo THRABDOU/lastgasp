@@ -9,7 +9,7 @@
 [![CI](https://github.com/THRABDOU/lastgasp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/THRABDOU/lastgasp/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-8B00FF.svg)](LICENSE)
 
-LastGasp is a local network flight recorder for Linux. It continuously observes six layers of connectivity, identifies likely causes of outages, and preserves the evidence needed to investigate them later. An optional rolling packet capture retains traffic around incidents, while a self-contained `.gasp` bundle makes an incident portable and replayable offline.
+LastGasp is a local network flight recorder for Linux and Windows. It continuously observes six layers of connectivity, identifies likely causes of outages, and preserves the evidence needed to investigate them later. An optional rolling packet capture retains traffic around incidents, while a self-contained `.gasp` bundle makes an incident portable and replayable offline.
 
 [Live quick start](#quick-start) · [Offline demo](#replay-a-recorded-outage) · [Dashboard](#dashboard) · [Installation](#installation) · [Recording and configuration](#recording-and-configuration) · [Storage and power-loss recovery](#storage-and-power-loss-recovery) · [Incident workflow](#incident-workflow) · [Command reference](#command-reference) · [Project status](#project-status)
 
@@ -176,7 +176,7 @@ MEDUSA uses solid purple filaments for responding layers, amber for suspect or d
 | Privileges | Ordinary user for offline replay, training and TCP/DNS probes. Raw packet capture and ICMP may require `CAP_NET_RAW` or root. |
 | Storage | A writable local directory with room for history, evidence files and the SQLite write-ahead log |
 
-The Linux recorder supports netlink, systemd and optional AF_PACKET capture. The Windows preview uses IP Helper polling and a Windows Service for TCP and DNS health monitoring. Packet capture requires Linux. Build from source while the public release checks are in progress.
+The Linux recorder supports netlink, systemd and optional AF_PACKET capture. The Windows preview uses IP Helper polling, a Windows Service and optional Npcap capture. Health monitoring and offline replay work without Npcap. Build from source while the public release checks are in progress.
 
 ### Desktop preview
 
@@ -315,7 +315,7 @@ Replace the targets with endpoints that make sense for the network you are troub
 | `--budget` / `--parallel` | `240` / `2` | Probe budget per minute and layer concurrency |
 | `--no-icmp` | Off | Skip raw ICMP echo probes |
 | `--capture` | Off | Enable the optional flight recorder |
-| `--capture-iface` | Default-route interface | Interface used for packet capture |
+| `--capture-iface` | Monitored interface | Pin packet capture to one named adapter |
 | `--capture-profile` | `minimal` | Select the capture profile |
 | `--capture-ring-bytes` | `67108864` (64 MiB) | Packet ring byte limit |
 | `--capture-ring-age` | `10m` | Maximum RAM ring age |
@@ -551,6 +551,8 @@ One recorder has one network viewpoint. A silent upstream connection can have se
 
 ### Enable packet evidence
 
+On Windows, see [Windows packet capture](#windows-packet-capture). The same profiles, rolling limits, evidence windows and export commands apply on both systems.
+
 To run a temporary capture-enabled recorder, start it on Linux on a network you are authorized to monitor:
 
 ```sh
@@ -572,6 +574,22 @@ The minimal capture profile intentionally limits packet collection:
 | Other traffic | Filtered out by the minimal profile |
 
 The opt-in `full` profile captures substantially more traffic, including payloads. Use it only for short, deliberately scoped sessions with authorization. See [capture ethics](docs/capture-ethics.md).
+
+### Windows packet capture
+
+Capture is off by default. Install a compatible x64 [Npcap](https://npcap.com/) separately if you have permission to use it. LastGasp does not ship, download or install the driver. The recorder checks the Windows system directory for an Npcap library and verifies its identity and required functions. A compatible DLL does not guarantee that the driver can open an adapter.
+
+For a foreground session on an authorized network, use the friendly adapter name shown by `Get-NetAdapter`. Use a separate database and a free loopback port.
+
+```powershell
+.\lastgasp.exe serve --capture --capture-profile minimal --capture-iface "Ethernet" --no-icmp --db .\capture-test.db --addr 127.0.0.1:8789
+```
+
+For the service, open **Settings**, select **Diagnostic packets** or **Full packets**, choose the capture adapter, confirm consent and review the TOML. Save with permission to edit `%ProgramData%\LastGasp\config.toml`. From an elevated terminal restart with `lastgasp service stop` and `lastgasp service start`. The equivalent CLI preview is `lastgasp setup --mode minimal --consent`. Add `--apply` to save. The service runs as `NT SERVICE\LastGasp`, which needs capture access independently of the desktop account.
+
+Check `lastgasp status` for `capture.running`, `capture.interface`, `capture.last_error` and `capture.ring`. Use `--addr 127.0.0.1:8789` for the foreground example. Missing Npcap, driver errors or denied access leave health monitoring active. A pinned adapter waits for that adapter to return. With no pin, capture follows the monitored interface. The recorder retries failed opens and reopens after a detected resume.
+
+Windows capture accepts Ethernet-format frames from supported adapters, including ordinary Wi-Fi in Ethernet mode. Loopback, raw 802.11 monitor mode and non-Ethernet links are unsupported. Npcap timestamps use microseconds. Frames truncated by the 65,535-byte snapshot limit are rejected. Offloads and driver buffering can affect the observed frames. Verify live capture on your network before relying on packet evidence. [Windows verification checklist](docs/release-roadmap.md#windows-npcap-verification)
 
 ### Enable rolling disk capture
 
@@ -789,10 +807,10 @@ flowchart TD
 
 | Component | Implementation |
 | --- | --- |
-| Recorder | Go, Linux netlink and scheduled network probes |
+| Recorder | Go, Linux netlink or Windows IP Helper, and scheduled network probes |
 | Diagnosis | Rule-based, event-driven evaluation across six connectivity layers |
 | Storage | SQLite in WAL mode with schema migrations, minute rollups and coverage tracking |
-| Capture | Optional AF_PACKET capture and a bounded memory ring |
+| Capture | Optional Linux AF_PACKET or Windows Npcap with shared bounded memory and disk buffers |
 | Interface | React, TypeScript, Vite, uPlot and a procedural Canvas 2D renderer |
 | Evidence | Versioned `.gasp` bundle with event records, hashes, report and optional pcapng |
 
@@ -857,7 +875,7 @@ The current development stage includes these outstanding limitations and release
 | Automated CI | Linux race tests, network lab, short soak, fuzzing, package builds and Windows installer tests passed at v0.9 |
 | Full browser inspection | Visual and accessibility acceptance across all supported layouts remains open |
 | Real hardware | Seven-day Pi and laptop soaks and physical network/service transitions remain open |
-| Evidence validation | Real desktop Wireshark and real IPv6/DHCPv6 redaction validation remain open |
+| Evidence validation | Windows Npcap live capture, real desktop Wireshark and real IPv6/DHCPv6 redaction validation remain open |
 | Power-loss recovery | The disk writer recovers complete blocks and restart uses the last stored observation. Hardware power-loss tests and stronger transaction durability remain open. |
 | Storage management | Opt-in age cleanup and low-space pauses are implemented. Hardware validation and evidence expiry remain open. |
 | Independent testers | Outside-tester installation and diagnosis evaluation remains open |

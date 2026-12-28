@@ -151,7 +151,7 @@ export interface Status {
   schema: string;
   source: string;
   version?: string;
-  capture?: { enabled: boolean; running: boolean; kernel_drops?: number; ring?: { packets: number } };
+  capture?: { enabled: boolean; running: boolean; interface?: string; last_error?: string; kernel_drops?: number; ring?: { packets: number } };
   daemon_running: boolean;
   at: string;
   started_at?: string;

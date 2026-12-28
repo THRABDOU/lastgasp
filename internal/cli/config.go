@@ -70,7 +70,7 @@ func bindSettings(f *pflag.FlagSet, s *config.Settings) {
 	f.IntVar(&s.Budget, "budget", s.Budget, "global probe budget in probes per minute (shared by all layers)")
 	f.IntVar(&s.Parallel, "parallel", s.Parallel, "maximum concurrent probes inside one layer cycle")
 	f.BoolVar(&s.Capture, "capture", s.Capture, "capture packets into a rolling ring and freeze them per incident")
-	f.StringVar(&s.CaptureIface, "capture-iface", s.CaptureIface, "interface to capture on (default: the default-route interface)")
+	f.StringVar(&s.CaptureIface, "capture-iface", s.CaptureIface, "pin capture to this interface (default: follow the monitored interface)")
 	f.StringVar(&s.CaptureProfile, "capture-profile", s.CaptureProfile, "capture profile: minimal (ARP, DHCP, DNS, ICMP full; TCP flags headers only) or full")
 	f.BoolVar(&s.CapturePromisc, "capture-promiscuous", s.CapturePromisc, "capture every frame on the wire, not only this machine's traffic")
 	f.StringVar(&s.CaptureDir, "capture-dir", s.CaptureDir, "directory for frozen pcapng files (default: an evidence directory next to the database)")

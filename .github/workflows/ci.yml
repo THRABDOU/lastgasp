@@ -142,7 +142,7 @@ jobs:
             choco install innosetup -y --no-progress
             if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
           }
-          go test -count=1 ./internal/cli ./internal/watch ./internal/control ./internal/update
+          go test -count=1 ./internal/priv ./internal/cli ./internal/watch ./internal/control ./internal/update ./internal/daemon ./internal/capture ./internal/config ./internal/bundle
           if ($LASTEXITCODE) { throw 'Windows tests failed' }
           ./packaging/windows/build.ps1 -Version 0.9.0 -UnsignedTest
           $app = Join-Path $env:ProgramFiles 'LastGasp'
@@ -157,6 +157,36 @@ jobs:
               if ((Get-Service LastGasp).Status -ne 'Running') { throw 'Recorder did not start' }
               if (-not (Test-Path $db)) { throw 'Missing recorder database' }
               if (-not (Test-Path "$app\lastgasp-desktop.exe")) { throw 'Missing desktop' }
+              $status = & "$app\lastgasp.exe" status | ConvertFrom-Json
+              if ($LASTEXITCODE -or -not $status.daemon_running -or $status.capture) {
+                throw 'Expected health-only service by default'
+              }
+              if ((Get-ChildItem $app -Recurse -Include wpcap.dll,Packet.dll,npcap.sys)) {
+                throw 'Unexpected Npcap files in the installation'
+              }
+            }
+            & "$app\lastgasp.exe" open examples/demo.gasp
+            if ($LASTEXITCODE) { throw 'Offline replay failed' }
+            # Only test the missing-driver path. Never start live packet
+            # collection on a hosted CI runner.
+            if (-not (Get-Service npcap -ErrorAction SilentlyContinue) -and
+                -not (Test-Path "$env:SystemRoot\System32\Npcap\wpcap.dll") -and
+                -not (Test-Path "$env:SystemRoot\System32\wpcap.dll")) {
+              $config = Join-Path $env:ProgramData 'LastGasp\config.toml'
+              'capture = true' | Set-Content $config -Encoding ascii
+              & "$app\lastgasp.exe" service stop
+              if ($LASTEXITCODE) { throw 'Service stop failed' }
+              & "$app\lastgasp.exe" service start
+              if ($LASTEXITCODE) { throw 'Capture failure prevented service startup' }
+              for ($attempt = 0; $attempt -lt 20; $attempt++) {
+                $status = & "$app\lastgasp.exe" status | ConvertFrom-Json
+                if ($status.capture.last_error) { break }
+                Start-Sleep -Milliseconds 500
+              }
+              if (-not $status.daemon_running -or -not $status.capture.enabled -or $status.capture.running -or
+                  $status.capture.last_error -notmatch 'Npcap unavailable') {
+                throw 'Missing Npcap did not produce the expected degraded state'
+              }
             }
           } finally {
             if (Test-Path "$app\unins000.exe") {

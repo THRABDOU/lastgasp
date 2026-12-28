@@ -11,7 +11,9 @@ remember that the database and evidence files are unencrypted on disk.
 ## What is captured
 
 Capture is **off** until you ask for it (`lastgasp serve --capture` or
-`lastgasp install --capture`). When it is on, the default `minimal` profile
+`lastgasp install --capture` on Linux, or explicit consent in desktop settings).
+Windows requires a separate [Npcap installation](../README.md#windows-packet-capture).
+When capture is on, the default `minimal` profile
 keeps:
 
 | Traffic | What is kept |

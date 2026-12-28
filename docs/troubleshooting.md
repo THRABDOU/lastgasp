@@ -149,9 +149,13 @@ lastgasp install --dry-run --capture      # see the exact unit before writing it
 
 ## Windows and macOS
 
-Not supported for v1.0. `lastgasp open`, `lastgasp lab` and `lastgasp export`
-build and work on other systems for development, but the daemon, capture,
-netlink watcher and systemd integration are Linux-only.
+On Windows check `lastgasp status` and `Get-Service npcap`. If capture is
+enabled but stopped, read `capture.last_error` and check the selected adapter,
+the driver and the permissions of the recorder account. The service uses
+`NT SERVICE\LastGasp`. A desktop user who can capture may have different
+permissions. See the [Windows capture setup](../README.md#windows-packet-capture).
+Health probes and offline replay work without the driver. macOS supports
+offline replay and training. Netlink and systemd are Linux features.
 
 ## Raspberry Pi / arm64
 

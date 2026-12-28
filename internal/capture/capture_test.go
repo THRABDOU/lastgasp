@@ -261,7 +261,7 @@ func TestPcapngRoundTrip(t *testing.T) {
 	now := time.Unix(1700000000, 0).UTC()
 	frames := []Packet{
 		{At: now, Data: eth(macB, macA, EtherTypeIPv4, ipv4(ipA, ipB, ProtoICMP, []byte("echo"))), OrigLen: 42, Iface: "eth0"},
-		{At: now.Add(time.Second), Data: eth(macB, macA, EtherTypeARP, make([]byte, 28)), OrigLen: 42, Iface: "eth0"},
+		{At: now.Add(time.Second), Data: eth(macB, macA, EtherTypeARP, make([]byte, 28)), OrigLen: 42, Iface: "Wi-Fi"},
 	}
 	var buf bytes.Buffer
 	if err := WritePcapng(&buf, frames, PcapngOptions{Interface: "eth0", Comment: "test"}); err != nil {
@@ -275,6 +275,9 @@ func TestPcapngRoundTrip(t *testing.T) {
 		t.Fatalf("read %d packets, want %d", len(back), len(frames))
 	}
 	for i := range back {
+		if back[i].Iface != frames[i].Iface {
+			t.Fatalf("packet %d: interface %q, want %q", i, back[i].Iface, frames[i].Iface)
+		}
 		if !back[i].At.Equal(frames[i].At) {
 			t.Fatalf("packet %d: at %v, want %v", i, back[i].At, frames[i].At)
 		}

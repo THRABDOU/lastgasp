@@ -17,6 +17,8 @@ type Packet struct {
 	OrigLen int
 	// Iface is the interface the frame came from.
 	Iface string
+	// Profile is the recognized filter label from a stored PCAPNG interface.
+	Profile string
 	// Note explains why the packet is in the ring ("dns", "tcp flags", ...).
 	Note string
 }

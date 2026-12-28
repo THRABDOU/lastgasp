@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package priv
 
@@ -14,6 +14,8 @@ var ErrCaptureUnavailable = errors.New("priv: packet capture is not supported on
 // ErrNoPacket means a read timed out with no frame waiting. It is never
 // returned on this platform, where capture is unavailable.
 var ErrNoPacket = errors.New("priv: no packet")
+
+func CaptureAvailability() error { return ErrCaptureUnavailable }
 
 // CaptureSocket is the non-Linux placeholder. Capture is a Linux feature in
 // Phase 4; the rest of the tool works everywhere.

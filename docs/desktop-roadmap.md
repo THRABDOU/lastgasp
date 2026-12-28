@@ -1,0 +1,115 @@
+# LastGasp desktop roadmap
+
+**Proposed milestones through v1.0** · [Engineering handoff](../handoff.md) · [Linux validation checklist](release-roadmap.md)
+
+A Windows or Linux user should be able to install LastGasp, choose what to record, close the window and receive an explanation when connectivity fails. Opening the notification should take them to the incident, evidence and suggested next step. The entire workflow should work without a terminal or a separate Go installation.
+
+Keep the CLI and headless Linux service for administrators, servers and Raspberry Pi users. Share one Go recorder, configuration model, SQLite store and portable `.gasp` format. Keep recordings local. Require no account or mandatory telemetry. Explain which external probes run even with capture off.
+
+## Milestones
+
+These targets guide future development. Older phase documents retain their historical version labels. No release dates are assigned.
+
+| Target | Deliverable | Completion criteria |
+| --- | --- | --- |
+| v0.1 | Linux baseline | Record results against the existing [release checks](release-roadmap.md). Document unresolved limits in any preview. Track open durability work in v0.2–0.3. |
+| v0.2 | Configuration, profiles and retention | CLI and service resolve the same validated settings. Existing deployments still work. SQLite cleanup respects age and byte limits in tests. |
+| v0.3 | Rolling disk capture and recovery | Rotation stays bounded, incidents preserve available evidence from detection, and storage failures leave diagnostics running. Test restart and power loss on hardware. |
+| v0.4 | Portable service interfaces | Isolate OS monitoring, lifecycle, capture, paths and local communication. Linux passes regressions. Windows builds and reports unsupported capabilities accurately. |
+| v0.5 | Desktop shell | Prototype Wails with ABYSSAL and MEDUSA. Demonstrate packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
+| v0.6 | Guided setup and settings | Complete first run and change privacy, profiles and limits without a terminal. Verify permission denial, cancellation, rollback and headless equivalents. |
+| v0.7 | Linux distribution | Test DEB and RPM installation, launcher, systemd startup, notifications, tray fallback, upgrade and removal on clean systems. |
+| v0.8 | Windows recorder | Verify a Windows Service, interface changes, sleep, resume, diagnosis and replay on Windows hardware. Health monitoring works without a capture driver. |
+| v0.9 | Windows distribution and updates | Test signed EXE or MSI installation on clean x64 systems. Verify startup, signed updates, rollback and uninstall on both platforms. |
+| v1.0 | Stable public release | Pass the release checks below. Publish verified downloads, checksums, supported configurations and limitations. |
+
+## First launch and everyday use
+
+1. Explain service privileges, startup at boot, launcher and optional shortcut in the graphical installer. Start with health monitoring only.
+2. Detect RAM, free disk and network interfaces. Recommend a profile, explain every setting, allow individual overrides and let users revise them later.
+3. Choose **health only** (default), **diagnostic packet capture** (minimal) or **full packets**. Explain DNS visibility and sensitive payloads. Require explicit consent for capture and throughput sampling. Presets and upgrades must never silently enable capture.
+4. Choose endpoints, optional TCP application checks, alert thresholds and quiet hours. Explain that an app target tests a host and port. Packet capture does not identify owning processes or decrypt HTTPS.
+5. Preview combined disk use, free-space reserve, estimated history, daily writes and any required restart. Validate, apply and show the first successful sample. Explain pause and resume.
+6. Notify once per outage with the affected layer and confidence. On recovery show duration and a replay action. Hide sensitive details on lock screens.
+
+**Tray and window** — Show healthy, degraded, outage, recovering, paused and unavailable using text and icons. Include uptime, latency, recent incidents, dashboard, manual check, pause/resume, settings, help and quit. Closing the desktop leaves the service running. Provide equivalent window controls on desktops without a tray.
+
+**ABYSSAL** — Keep Now, Timeline and Incident. Add an incident list, replay controls, statistics, storage, settings, lab and about/update views. Show buffer use, oldest packet, drops, write rate, disk reserve, evidence gaps and last successful write. Treat per-process application discovery and bandwidth accounting as separate future research.
+
+## Resource profiles
+
+These are starting values for benchmarks. Packet budgets apply only when capture is enabled. Allocate on demand. Measure total memory separately, including packet metadata, queues, SQLite and the desktop.
+
+| Profile | Packet RAM ceiling | Rolling disk | Segment size | Aggregated history |
+| --- | ---: | ---: | ---: | ---: |
+| Lightweight | 32 MiB | 256 MiB | 8 MiB | 30 days |
+| Balanced | 128 MiB | 2 GiB | 16 MiB | 90 days |
+| Advanced | 256 MiB | 10 GiB | 64 MiB | 180 days |
+| Custom | User choice | User choice | User choice | User choice |
+
+Allow smaller budgets and RAM-only capture. Reject invalid units, overflow, segments larger than the disk budget and settings that exhaust the OS reserve. Warn about memory pressure and sustained writes.
+
+### Balanced retention proposal
+
+| Data | Starting policy |
+| --- | --- |
+| Raw probes | 48 hours |
+| Aggregated statistics | 90 days |
+| Incident diagnoses | 180 days |
+| Rolling packet files | 2 GiB, oldest eligible file removed first |
+| Saved incident packets | Separate 1 GiB quota with visible expiry and export controls |
+| Operational logs | Rotate within 100 MiB |
+| User exports | User-managed, excluded from cleanup |
+
+Define a database quota and filesystem reserve before shipping disk capture. Include SQLite WAL, pending writes and temporary files in space estimates. If protected files fill the budget, pause new packet writes, warn the user and continue health checks. Never silently delete protected evidence or user exports.
+
+### Storage planner
+
+Divide usable rolling bytes by measured stored bytes per second to estimate history. Multiply that rate by 86,400 for daily writes. Let users enter a desired duration to estimate required space. Indicate uncertainty when idle or when traffic varies. At 10 Mbps of retained traffic, 2 GiB lasts about 29 minutes and writes total about 108 GB per day before overhead. Rotation limits disk occupancy while write volume can stay high.
+
+## Packet storage and recovery
+
+- Feed a bounded RAM queue into an independent disk writer. Test flushing every five seconds or earlier when a segment fills. Measure CPU, write volume, queue overflow and kernel drops.
+- Rotate restricted-access pcapng files. Index timestamps, interface, profile and completeness. Define sync points for data and metadata. Measure the power-loss window separately from the flush interval.
+- Protect the available lead-up at incident detection. Include new segments through recovery and a configurable follow-up period. Track shared files across overlapping incidents. Release protection after durable preservation or explicit expiration.
+- On restart reconcile the index with disk, recover complete blocks, report truncated files and mark downtime unknown using the last durable observation.
+- Test disk exhaustion, permission loss, slow storage, interrupted rotation, corrupt tails, process termination and power loss. Verify recovered files in Wireshark and replay exported bundles. Warn before sharing unredacted evidence.
+
+## Configuration and administration
+
+Proposed paths are `/etc/lastgasp/config.toml` and `%ProgramData%\LastGasp\config.toml`. Store desktop preferences per user. Resolve defaults, preset, saved overrides, supported environment variables and explicit flags in increasing priority. Validate before atomic replacement, preserve a working configuration and exclude secrets from logs and status. Preview data loss before shortening retention.
+
+Proposed CLI equivalents for the graphical controls (future commands)
+
+```text
+lastgasp setup
+lastgasp config show
+lastgasp config validate
+lastgasp config edit
+lastgasp config preset balanced
+lastgasp storage status
+lastgasp storage estimate
+lastgasp storage cleanup --dry-run
+```
+
+Use shared validation for interactive and unattended deployments. Require administrator authorization for machine-wide changes.
+
+## Platform design
+
+Evaluate Wails first. Verify WebView dependencies, packaged size, memory, keyboard accessibility and reduced motion on both platforms before committing to the framework. Run the desktop as the signed-in user. Keep required network privileges in the background service.
+
+| Area | Linux | Windows |
+| --- | --- | --- |
+| Service and events | systemd, netlink, existing watchers | Windows Service, IP Helper, WLAN and power events |
+| Local control | Unix socket with peer identity and permissions | Named pipe with access controls and client identity |
+| Capture | Existing AF_PACKET backend | Evaluate Pktmon and optional Npcap. Check coverage, driver requirements and redistribution rights before shipping. |
+| Distribution | AMD64 DEB and RPM, test ARM64 separately | x64 installer first, ARM64 after validation |
+
+Keep browser access read-only. Put privileged actions behind a versioned local interface with authentication and per-operation authorization. Test separate users, pre-login startup, desktop reconnection and access denial. Preserve settings and history on upgrade. Offer explicit data retention choices on removal.
+
+## Release checks
+
+- Run the [hardware and evidence checklist](release-roadmap.md) on Linux laptop and Pi, plus a Windows laptop soak. Test cable removal, Wi-Fi changes, DNS failure, sleep, reboot and low disk. Measure overhead by profile and capture mode. Keep the existing Linux memory threshold as a baseline for that build.
+- Verify fresh install, upgrades, rollback, uninstall and offline replay for each advertised platform. Document minimum OS versions, runtime dependencies and unsupported capabilities.
+- Validate bundle compatibility, IPv6 and DHCPv6 redaction, privacy defaults, authorization, package signatures, checksums and license notices.
+- Ask at least ten independent testers to install, diagnose and export without assistance. Include keyboard-only use, reduced motion, scaling and tray-less desktops. Record failures, fixes and retest results.

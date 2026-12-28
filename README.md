@@ -11,7 +11,115 @@
 
 LastGasp is a local network flight recorder for Linux. It continuously observes six layers of connectivity, identifies likely causes of outages, and preserves the evidence needed to investigate them later. An optional rolling packet capture retains traffic around incidents, while a self-contained `.gasp` bundle makes an incident portable and replayable offline.
 
-[Quick start](#quick-start) · [Dashboard](#dashboard) · [Installation](#installation) · [Recording and configuration](#recording-and-configuration) · [Storage and power-loss recovery](#storage-and-power-loss-recovery) · [Incident workflow](#incident-workflow) · [Command reference](#command-reference) · [Project status](#project-status)
+[Live quick start](#quick-start) · [Offline demo](#replay-a-recorded-outage) · [Dashboard](#dashboard) · [Installation](#installation) · [Recording and configuration](#recording-and-configuration) · [Storage and power-loss recovery](#storage-and-power-loss-recovery) · [Incident workflow](#incident-workflow) · [Command reference](#command-reference) · [Project status](#project-status)
+
+## Quick start
+
+Monitor your own Linux machine and verify that LastGasp records a real outage. You need [Go 1.27.5 or newer](#requirements). The dashboard is built in. You don't need Node.js, a demo file or a timestamp.
+
+### 1. Build LastGasp
+
+If the repository is already in `~/Documents/lastgasp`, skip the clone.
+
+```sh
+git clone https://github.com/THRABDOU/lastgasp.git ~/Documents/lastgasp
+```
+
+```sh
+cd ~/Documents/lastgasp
+go build -o lastgasp ./cmd/lastgasp
+```
+
+### 2. Check your current network health
+
+```sh
+sudo ./lastgasp doctor
+```
+
+This runs a one-time check. Start the recorder next to keep a history.
+
+### 3. Start live monitoring
+
+Use packet capture only on a machine and network you're authorized to monitor. For [monitoring without root or packet capture](#run-the-recorder-in-a-terminal), use `--no-icmp` and omit `--capture`.
+
+```sh
+sudo ./lastgasp serve \
+  --db ./lastgasp.db \
+  --capture \
+  --app-target example.com:443
+```
+
+Leave this terminal running. LastGasp checks six layers on your machine.
+
+| Layer | What LastGasp checks |
+| --- | --- |
+| Link | Is the network interface connected? |
+| Address | Does it have an IP address? |
+| Gateway | Can it reach the local router? |
+| Internet | Can it connect to external TCP targets? |
+| DNS | Can it resolve domain names? |
+| Application | Can it open a TCP connection to the host and port you chose? |
+
+**Choose an application endpoint you rely on.** Replace `example.com:443` with its host and port. LastGasp tries that connection every 30 seconds by default. Repeat `--app-target` for more endpoints. A successful connection doesn't verify a page load or login.
+
+**Packet capture runs independently.** The app target never filters the capture. By default, `--capture` saves selected diagnostic traffic such as DNS, DHCP and TCP connection headers. See [exactly which packets are kept](#enable-packet-evidence).
+
+To capture complete packets on the default-route interface without probing a specific app, use this command **instead**. The application layer will show as unknown. Full packets can contain sensitive data, so keep the session short.
+
+```sh
+sudo ./lastgasp serve \
+  --db ./lastgasp.db \
+  --capture \
+  --capture-profile full
+```
+
+Neither profile identifies which process owns a connection, tracks bandwidth per app or decrypts HTTPS. The rolling buffer holds up to 64 MiB or 10 minutes of traffic, whichever limit comes first. When an incident closes, LastGasp saves available packets around it under `./evidence/`.
+
+### 4. Open the dashboard
+
+Open the **UI link** printed in the first terminal. It starts with `http://127.0.0.1:8787/?token=`. Keep the link private. If you lose it, retrieve the token from the repository directory and append it after `?token=`.
+
+```sh
+sudo cat ./lastgasp.db.token
+```
+
+On **Now**, check the recorder status, last update and layer results.
+
+Keep `lastgasp.db*` (including the dashboard token) and `evidence/` out of Git. The repository does not ignore these files automatically.
+
+### 5. Verify recording in a second terminal
+
+```sh
+cd ~/Documents/lastgasp
+./lastgasp status
+./lastgasp incidents
+```
+
+Watch the counters update every three seconds.
+
+```sh
+watch -n 3 './lastgasp status'
+```
+
+Look for `"source": "daemon"`, `"daemon_running": true` and increasing probe counts. An empty incident list is normal before a failure. If the source is `db`, you're reading stored history. Check that the first terminal is still running.
+
+Press **Ctrl+C** in the second terminal to stop watching. The recorder keeps running.
+
+### 6. Test a real outage
+
+Only do this locally when it's safe to interrupt connectivity. Disconnecting Wi-Fi can drop an SSH session or interrupt a transfer.
+
+1. Record for two minutes with Wi-Fi connected.
+2. Disconnect Wi-Fi for 30 seconds, then reconnect.
+3. Wait for **Now** to show recovery.
+4. Open **Timeline** and look for the interruption. Select the incident, if detected, to inspect the diagnosis and packet evidence in **Incident**.
+
+Press **Ctrl+C** in the first terminal to stop recording cleanly. LastGasp timestamps observations automatically and saves history in `./lastgasp.db`. Repeat the same recorder command to continue that history. Because you ran it with `sudo`, you may need `sudo` to read the files offline.
+
+```sh
+sudo ./lastgasp status --offline --db ./lastgasp.db
+sudo ./lastgasp incidents --offline --db ./lastgasp.db
+```
 
 ## Why LastGasp?
 
@@ -55,37 +163,6 @@ MEDUSA uses solid purple filaments for responding layers, amber for suspect or d
 - **Portable evidence** in versioned, integrity-checked `.gasp` archives, including a printable offline HTML report.
 - **Rootless training and replay** using sample scenarios and the same diagnosis engine as the recorder.
 
-## Quick start
-
-### Replay a recorded outage
-
-Install Go 1.27.5 or newer and make the module dependencies available. From a local checkout, try the bundled demonstration without root privileges or live network probes.
-
-```sh
-git clone https://github.com/THRABDOU/lastgasp.git
-cd lastgasp
-go run ./cmd/lastgasp open examples/demo.gasp
-go run ./cmd/lastgasp open examples/demo.gasp --at 2026-12-01T03:12:05Z
-```
-
-![Terminal replay of the sample .gasp bundle, including the verdict, packet evidence and six network layers](docs/demo.gif)
-
-Explore the available commands for working with recordings and learning to diagnose failures.
-
-```sh
-# Inspect packets around a recorded moment
-go run ./cmd/lastgasp open examples/demo.gasp --at 5s --window 2s --packets
-
-# Extract a standalone HTML report
-go run ./cmd/lastgasp open examples/demo.gasp --html report.html
-
-# Practice with a deterministic diagnostic scenario
-go run ./cmd/lastgasp lab --list
-go run ./cmd/lastgasp lab dead-resolver
-```
-
-The demonstration bundle is generated from deterministic fixture data. See the [examples documentation](examples/README.md).
-
 ## Installation
 
 ### Requirements
@@ -112,6 +189,8 @@ CGO_ENABLED=0 go build -trimpath -o lastgasp ./cmd/lastgasp
 The resulting binary includes the dashboard. Node.js is only needed when developing or rebuilding the frontend.
 
 ### Run the recorder in a terminal
+
+For a session without root privileges, choose a writable database path. If you ran the quick start with `sudo`, use a separate file such as `./lastgasp-user.db` and stop the first recorder before reusing its port.
 
 ```sh
 ./lastgasp serve --db ./lastgasp.db --no-icmp
@@ -544,6 +623,35 @@ The UI uses the same local API and stream. See [Phase 5](docs/phase-5.md) for en
 
 ## Offline training
 
+### Replay a recorded outage
+
+To practice without live probes or root privileges, run the bundled demo from the repository root. The timestamp below belongs to the sample recording.
+
+```sh
+go run ./cmd/lastgasp open examples/demo.gasp
+go run ./cmd/lastgasp open examples/demo.gasp --at 2026-12-01T03:12:05Z
+```
+
+![Terminal replay of the sample .gasp bundle, including the verdict, packet evidence and six network layers](docs/demo.gif)
+
+Explore the available commands for working with recordings and learning to diagnose failures.
+
+```sh
+# Inspect packets around a recorded moment
+go run ./cmd/lastgasp open examples/demo.gasp --at 5s --window 2s --packets
+
+# Extract a standalone HTML report
+go run ./cmd/lastgasp open examples/demo.gasp --html report.html
+
+# Practice with a deterministic diagnostic scenario
+go run ./cmd/lastgasp lab --list
+go run ./cmd/lastgasp lab dead-resolver
+```
+
+The demonstration bundle is generated from deterministic fixture data. See the [examples documentation](examples/README.md).
+
+### Practice a diagnosis
+
 The rootless lab mode presents a network failure scenario, the recorded evidence and a question. You can choose the likely failed layer before the diagnosis engine reveals its answer and explanation.
 
 ```sh
@@ -668,6 +776,8 @@ See the [verification log](docs/ui-redesign-log.md) for actual checks and the [r
 | [Threat model](docs/threat-model.md) | Security boundaries and local API |
 | [Capture ethics](docs/capture-ethics.md) | Safe use and responsible evidence sharing |
 | [Dependencies](docs/dependencies.md) | Third-party Go dependencies and license audit |
+| [Desktop roadmap](docs/desktop-roadmap.md) | Proposed Windows and Linux apps, guided setup, storage profiles and milestones to v1.0 |
+| [Engineering handoff](handoff.md) | Current implementation, next tasks and development checks |
 | [Release roadmap](docs/release-roadmap.md) | Remaining acceptance gates, hardware test procedures and publication checklist |
 | [Contributing](CONTRIBUTING.md) | Development and fixture contributions |
 

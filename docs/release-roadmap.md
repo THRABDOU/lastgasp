@@ -1,5 +1,7 @@
 # LastGasp — Roadmap to the first public release
 
+> This checklist covers the Linux preview. Follow the [desktop roadmap](desktop-roadmap.md) for the proposed Windows and Linux milestones through v1.0 and the [engineering handoff](../handoff.md) for the next task.
+
 **Goal:** turn the current working recorder and ABYSSAL interface into a release that people can install, trust and use independently.
 
 The repository already has a working Go recorder, deterministic diagnosis, packet evidence, offline replay, the ABYSSAL dashboard and a green GitHub Actions pipeline. The next milestone is proving that the software behaves reliably on real hardware and that someone unfamiliar with the project can investigate an outage without assistance.

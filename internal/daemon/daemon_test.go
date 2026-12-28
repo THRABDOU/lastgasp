@@ -452,25 +452,26 @@ func TestDaemonRecordsFailedProbesAsSamples(t *testing.T) {
 	d := r.d
 	ctx := context.Background()
 
-	waitFor(t, 8*time.Second, "failed internet probes stored", func() bool {
-		st := d.Status(ctx)
-		return st.Probes["internet"].Failed >= 2 && st.Store.SamplesTotal >= 2
+	// Probe counters advance before the store flushes. DNS and gateway
+	// samples alone can satisfy the total, so wait for the timeout itself.
+	var st Status
+	waitFor(t, 8*time.Second, "stored internet timeout sample", func() bool {
+		st = d.Status(ctx)
+		if st.Probes["internet"].Failed < 2 || st.Store.SamplesTotal < 2 {
+			return false
+		}
+		for _, s := range st.RecentSamples {
+			if s.Layer == "internet" && !s.OK && s.Class == string(probe.ClassTimeout) && s.Error == "i/o timeout" {
+				return true
+			}
+		}
+		return false
 	})
-	st := d.Status(ctx)
 	if st.Probes["internet"].LastOK {
 		t.Errorf("internet LastOK = true after failures: %+v", st.Probes["internet"])
 	}
 	if st.Probes["gateway"].Failed != 0 {
 		t.Errorf("gateway should stay healthy: %+v", st.Probes["gateway"])
-	}
-	failed := 0
-	for _, s := range st.RecentSamples {
-		if s.Layer == "internet" && !s.OK && s.Class == string(probe.ClassTimeout) && s.Error == "i/o timeout" {
-			failed++
-		}
-	}
-	if failed == 0 {
-		t.Errorf("no failed internet sample in recent samples: %+v", st.RecentSamples)
 	}
 	if err := r.stop(t); err != nil {
 		t.Fatalf("stop: %v", err)

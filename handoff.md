@@ -21,7 +21,15 @@ Linux supports foreground and systemd recording, deterministic diagnosis, SQLite
 | History | [store.go](internal/store/store.go), [coverage.go](internal/store/coverage.go) | SQLite WAL history persists. Automatic quotas remain open. Abrupt shutdown can overstate coverage until restart. |
 | UI and API | [frontend](web/src), [API](internal/api), [embedding](web/embed.go) | Reuse ABYSSAL and MEDUSA. Preserve read-only browser access. Authorize future settings changes separately. |
 
-## Next change — v0.2 configuration
+## First UI fix — live Timeline (v0.2)
+
+**User report** — During live monitoring, Timeline → Ladder over time only changed after clicking **Refresh**. This is open work in the current web dashboard. See the [acceptance criteria](docs/desktop-roadmap.md#live-timeline).
+
+Start in [Timeline.tsx](web/src/screens/Timeline.tsx). The load effect depends on the time range and load callback. It has no periodic trigger. Reuse the existing timeline request and sequence guard. Schedule a new end time while visible, clean up on navigation and avoid overlapping requests. Keep the last good chart visible during refresh and preserve a selected historical timestamp as the time axis moves.
+
+Test automatic updates with a simulated clock and changing samples. Cover range changes, stale responses, reconnect, tab visibility, unmount and manual retry. Verify a live outage and recovery without clicking Refresh, then rebuild the tracked frontend assets. This fix can ship independently of configuration and desktop work.
+
+## Next backend change — v0.2 configuration
 
 1. Add a shared Go configuration model and table-driven tests for defaults, presets, byte units, durations, invalid values and precedence. Keep reading existing flags and supported environment variables. A missing config must preserve today's behavior.
 2. Resolve preset values separately from capture consent. Balanced proposes 128 MiB of packet data and 2 GiB of rolling disk for new setups that opt in. A preset alone must never start capture. Until the disk writer exists, report unavailable options clearly.

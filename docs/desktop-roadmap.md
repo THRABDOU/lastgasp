@@ -13,7 +13,7 @@ These targets guide future development. Older phase documents retain their histo
 | Target | Deliverable | Completion criteria |
 | --- | --- | --- |
 | v0.1 | Linux baseline | Record results against the existing [release checks](release-roadmap.md). Document unresolved limits in any preview. Track open durability work in v0.2–0.3. |
-| v0.2 | Configuration, profiles and retention | CLI and service resolve the same validated settings. Existing deployments still work. SQLite cleanup respects age and byte limits in tests. |
+| v0.2 | [Live Timeline](#live-timeline), configuration, profiles and retention | The ladder follows new data without a manual refresh. CLI and service resolve the same validated settings. Existing deployments still work. SQLite cleanup respects age and byte limits in tests. |
 | v0.3 | Rolling disk capture and recovery | Rotation stays bounded, incidents preserve available evidence from detection, and storage failures leave diagnostics running. Test restart and power loss on hardware. |
 | v0.4 | Portable service interfaces | Isolate OS monitoring, lifecycle, capture, paths and local communication. Linux passes regressions. Windows builds and reports unsupported capabilities accurately. |
 | v0.5 | Desktop shell | Prototype Wails with ABYSSAL and MEDUSA. Demonstrate packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
@@ -22,6 +22,16 @@ These targets guide future development. Older phase documents retain their histo
 | v0.8 | Windows recorder | Verify a Windows Service, interface changes, sleep, resume, diagnosis and replay on Windows hardware. Health monitoring works without a capture driver. |
 | v0.9 | Windows distribution and updates | Test signed EXE or MSI installation on clean x64 systems. Verify startup, signed updates, rollback and uninstall on both platforms. |
 | v1.0 | Stable public release | Pass the release checks below. Publish verified downloads, checksums, supported configurations and limitations. |
+
+## Live Timeline
+
+**v0.2 priority for the existing dashboard.** A user running the recorder reported that Timeline → Ladder over time stayed unchanged until they clicked **Refresh**. Deliver this independently of the desktop shell and reuse it there.
+
+- While Timeline is visible and following live data, advance the time axis and update all six tracks, incident markers and coverage gaps automatically. Keep Refresh available for an immediate retry.
+- Keep the selected range. When someone inspects an earlier timestamp, preserve that moment and keyboard focus. Provide a clear way to resume following live data.
+- Show the last successful update and indicate stale data on disconnect. Reconnect automatically, catch up after a hidden tab becomes visible and prevent overlapping requests or stale responses.
+
+**Acceptance test** — Leave Timeline open during a controlled outage and recovery. Without clicking Refresh, verify the ladder shows both transitions as fresh data arrives. Repeat for 1h, 6h, 24h and 7d, accounting for bucket resolution. Check that historical inspection stays stable and returning to live catches up.
 
 ## First launch and everyday use
 

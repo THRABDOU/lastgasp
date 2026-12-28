@@ -74,6 +74,14 @@ type Options struct {
 	DNSProbe func(ctx context.Context, role string, server netip.Addr, name string, timeout time.Duration) probe.Result
 }
 
+// DefaultOptions exposes the recorder defaults to configuration and CLI help.
+func DefaultOptions() Options {
+	var opts Options
+	opts.applyDefaults()
+	opts.Capture = opts.Capture.withDefaults(opts.DBPath)
+	return opts
+}
+
 func (o *Options) applyDefaults() {
 	if o.DBPath == "" {
 		o.DBPath = DefaultDBPath()

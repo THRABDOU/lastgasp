@@ -209,6 +209,7 @@ export default function App() {
         {route.name === "timeline" && (
           <TimelineScreen
             key={`tl-${generation}-${token ? "t" : "n"}`}
+            connected={live}
             onUnauthorized={onUnauthorized}
             navigate={navigate}
           />

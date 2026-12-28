@@ -42,6 +42,9 @@ func newIncidentsCmd() *cobra.Command {
 			"found, 3 usage or environment error.",
 		Args: argsExit(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := clientPaths(cmd, &dbPath, &addr); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			rows, err := loadIncidents(ctx, addr, dbPath, apiTimeout, offline, limit)
 			if err != nil {
@@ -64,6 +67,7 @@ func newIncidentsCmd() *cobra.Command {
 	}
 
 	f := cmd.Flags()
+	addConfigPathFlag(f)
 	f.StringVar(&addr, "addr", daemon.DefaultAddr, "daemon API address to ask first")
 	f.StringVar(&dbPath, "db", daemon.DefaultDBPath(), "database to read when the daemon is not reachable")
 	f.DurationVar(&apiTimeout, "api-timeout", 1500*time.Millisecond, "how long to wait for the daemon API before falling back to the database")
@@ -94,6 +98,9 @@ func newShowCmd() *cobra.Command {
 			"environment error.",
 		Args: argsExit(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := clientPaths(cmd, &dbPath, &addr); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			id := args[0]
 			inc, err := loadIncident(ctx, addr, dbPath, apiTimeout, offline, id)
@@ -122,6 +129,7 @@ func newShowCmd() *cobra.Command {
 	}
 
 	f := cmd.Flags()
+	addConfigPathFlag(f)
 	f.StringVar(&addr, "addr", daemon.DefaultAddr, "daemon API address to ask first")
 	f.StringVar(&dbPath, "db", daemon.DefaultDBPath(), "database to read when the daemon is not reachable")
 	f.DurationVar(&apiTimeout, "api-timeout", 1500*time.Millisecond, "how long to wait for the daemon API before falling back to the database")

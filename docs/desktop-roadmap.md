@@ -13,7 +13,7 @@ These targets guide future development. Older phase documents retain their histo
 | Target | Deliverable | Completion criteria |
 | --- | --- | --- |
 | v0.1 | Linux baseline | Record results against the existing [release checks](release-roadmap.md). Document unresolved limits in any preview. Track open durability work in v0.2–0.3. |
-| v0.2 | [Live Timeline](#live-timeline), configuration, profiles and retention | The ladder follows new data without a manual refresh. CLI and service resolve the same validated settings. Existing deployments still work. SQLite cleanup respects age and byte limits in tests. |
+| v0.2 | [Live Timeline](#live-timeline) **done**. [Shared configuration](#configuration-and-administration) **in progress**. Atomic updates and retention previews come next. | CLI and service resolve the same validated settings. Existing deployments still work. SQLite cleanup respects age and byte limits in tests. |
 | v0.3 | Rolling disk capture and recovery | Rotation stays bounded, incidents preserve available evidence from detection, and storage failures leave diagnostics running. Test restart and power loss on hardware. |
 | v0.4 | Portable service interfaces | Isolate OS monitoring, lifecycle, capture, paths and local communication. Linux passes regressions. Windows builds and reports unsupported capabilities accurately. |
 | v0.5 | Desktop shell | Prototype Wails with ABYSSAL and MEDUSA. Demonstrate packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
@@ -25,13 +25,13 @@ These targets guide future development. Older phase documents retain their histo
 
 ## Live Timeline
 
-**v0.2 priority for the existing dashboard.** A user running the recorder reported that Timeline → Ladder over time stayed unchanged until they clicked **Refresh**. Deliver this independently of the desktop shell and reuse it there.
+**Done on 2026-12-28.** The embedded dashboard follows live data automatically. Chromium tests passed with simulated outages and recoveries in all four ranges. A live 1h check on Windows used a local TCP endpoint. [Implementation and test results](../handoff.md#live-timeline-v02)
 
-- While Timeline is visible and following live data, advance the time axis and update all six tracks, incident markers and coverage gaps automatically. Keep Refresh available for an immediate retry.
-- Keep the selected range. When someone inspects an earlier timestamp, preserve that moment and keyboard focus. Provide a clear way to resume following live data.
-- Show the last successful update and indicate stale data on disconnect. Reconnect automatically, catch up after a hidden tab becomes visible and prevent overlapping requests or stale responses.
+- The visible ladder updates all six tracks, incident markers and coverage gaps. **Refresh** requests an immediate update.
+- Selecting an earlier moment holds the chart and preserves keyboard focus. **Resume live** catches up in the selected range.
+- The header shows the last successful update and flags stale data. The dashboard retries after disconnects, catches up when the tab becomes visible and discards outdated responses.
 
-**Acceptance test** — Leave Timeline open during a controlled outage and recovery. Without clicking Refresh, verify the ladder shows both transitions as fresh data arrives. Repeat for 1h, 6h, 24h and 7d, accounting for bucket resolution. Check that historical inspection stays stable and returning to live catches up.
+**Linux release check still open.** Leave Timeline open during a controlled outage and recovery. Without clicking Refresh, verify the ladder shows both transitions as fresh data arrives. Repeat for 1h, 6h, 24h and 7d, accounting for bucket resolution. Check that historical inspection stays stable and returning to live catches up.
 
 ## First launch and everyday use
 
@@ -87,14 +87,14 @@ Divide usable rolling bytes by measured stored bytes per second to estimate hist
 
 ## Configuration and administration
 
-Proposed paths are `/etc/lastgasp/config.toml` and `%ProgramData%\LastGasp\config.toml`. Store desktop preferences per user. Resolve defaults, preset, saved overrides, supported environment variables and explicit flags in increasing priority. Validate before atomic replacement, preserve a working configuration and exclude secrets from logs and status. Preview data loss before shortening retention.
+**Implemented.** The recorder reads `/etc/lastgasp/config.toml` on Linux and `%ProgramData%\LastGasp\config.toml` on Windows. Defaults, preset, saved overrides, `LASTGASP_DB` and explicit flags apply in increasing priority. `lastgasp config show` and `lastgasp config validate` use the same validation as `serve`. The current presets set packet RAM limits only. [Configuration examples](../README.md#save-and-check-recorder-settings)
 
-Proposed CLI equivalents for the graphical controls (future commands)
+**Next.** Validate before atomic replacement, preserve a working configuration and preview data loss before shortening retention. Store desktop preferences per user.
+
+Proposed CLI equivalents for the graphical controls
 
 ```text
 lastgasp setup
-lastgasp config show
-lastgasp config validate
 lastgasp config edit
 lastgasp config preset balanced
 lastgasp storage status

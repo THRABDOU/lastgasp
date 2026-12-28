@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/lanpus/lastgasp/internal/config"
 	"github.com/lanpus/lastgasp/internal/daemon"
 	"github.com/lanpus/lastgasp/internal/service"
 )
@@ -44,8 +45,8 @@ func newInstallCmd() *cobra.Command {
 			if runtime.GOOS != "linux" && !dryRun {
 				return &exitError{code: ExitUsage, err: errors.New("install is supported on Linux with systemd only (use --dry-run to print the unit file)")}
 			}
-			if err := checkLoopbackAddr(addr); err != nil {
-				return err
+			if err := config.CheckLoopbackAddr(addr); err != nil {
+				return &exitError{code: ExitUsage, err: err}
 			}
 			if binary == "" {
 				exe, err := os.Executable()

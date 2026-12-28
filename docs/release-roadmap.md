@@ -305,6 +305,7 @@ For every size, inspect the Now, Timeline and Incident pages.
 
 #### Timeline
 
+- [ ] On Linux hardware, verify automatic outage and recovery updates in all four ranges and check that **Resume live** catches up after historical inspection. [Live Timeline test](desktop-roadmap.md#live-timeline)
 - [ ] All range buttons work and alignment is consistent across layers.
 - [ ] Keyboard time selection works and the selected moment is understandable.
 - [ ] Incident markers open the right incident.

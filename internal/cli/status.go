@@ -34,6 +34,9 @@ func newStatusCmd() *cobra.Command {
 			"1 neither a daemon nor a database was found, 3 usage or environment error.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := clientPaths(cmd, &dbPath, &addr); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			now := time.Now().UTC()
 
@@ -96,6 +99,7 @@ func newStatusCmd() *cobra.Command {
 	}
 
 	f := cmd.Flags()
+	addConfigPathFlag(f)
 	f.StringVar(&addr, "addr", daemon.DefaultAddr, "daemon API address to ask first")
 	f.StringVar(&dbPath, "db", daemon.DefaultDBPath(), "database to read when the daemon is not reachable")
 	f.DurationVar(&apiTimeout, "api-timeout", 1500*time.Millisecond, "how long to wait for the daemon API before falling back to the database")

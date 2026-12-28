@@ -148,7 +148,7 @@ The web UI comes embedded in the executable, including its fonts, scripts and as
 ### Using the dashboard
 
 1. On **Now**, check the recorder status and last update before interpreting the verdict. Inspect the six layer rows, the evidence available for each layer and the recent incident list.
-2. Select **Timeline** to inspect the previous 1 hour, 6 hours, 24 hours or 7 days. Move across the tracks with the pointer or use the keyboard time selector. Hatched areas identify unavailable coverage.
+2. Select **Timeline** to follow the last 1 hour, 6 hours, 24 hours or 7 days. The ladder updates automatically while the tab is visible. Hover over a track for details. Click a moment or use the keyboard time selector to hold the view there. Select **Resume live** to catch up. Hatched areas identify unavailable coverage.
 3. Select an incident marker or entry to open its saved diagnosis. Compare the confidence, evidence and next step with the incident timeline.
 4. In **Incident**, use the time slider to inspect layer states and packets around a chosen moment. Select the full or redacted bundle button when you want to keep a standalone copy.
 
@@ -293,6 +293,7 @@ Replace the targets with endpoints that make sense for the network you are troub
 
 | `serve` option | Default | Purpose |
 | --- | --- | --- |
+| `--config` | `/etc/lastgasp/config.toml` on Linux | Optional saved settings |
 | `--db` | `/var/lib/lastgasp/lastgasp.db` on Linux, unless `LASTGASP_DB` is set | Persistent database path |
 | `--addr` | `127.0.0.1:8787` | Loopback HTTP API and dashboard |
 | `--iface` | Default-route interface | Interface to diagnose |
@@ -318,6 +319,37 @@ Replace the targets with endpoints that make sense for the network you are troub
 | `--no-ui` | Off | Serve the legacy read-only JSON API without the dashboard |
 
 Use `lastgasp serve --help` for the current option list.
+
+### Save and check recorder settings
+
+LastGasp reads `/etc/lastgasp/config.toml` on Linux and `%ProgramData%\LastGasp\config.toml` on Windows. A missing default file leaves the built-in settings in effect. Use `--config` to select a specific file. If that file is missing or malformed, the command fails before opening the database.
+
+For example, save this as `recorder.toml` to set the probe timeout and a packet buffer limit while keeping capture off.
+
+```toml
+preset = "balanced"
+timeout = "1500ms"
+capture_ring_bytes = "96 MiB"
+capture = false
+```
+
+```sh
+./lastgasp config validate --config ./recorder.toml
+./lastgasp config show --config ./recorder.toml
+./lastgasp serve --config ./recorder.toml
+```
+
+The two `config` commands check settings without starting the recorder. The display excludes dashboard tokens. Use the same `--config` path with `status`, `incidents`, `show` and `export` to find the configured database.
+
+Settings apply in this order, with later values taking priority.
+
+1. Built-in defaults, including a 64 MiB packet ring.
+2. The optional preset. `lightweight`, `balanced` and `advanced` set the packet ring to 32, 128 and 256 MiB respectively. `custom` starts with the built-in limits.
+3. Saved values such as `capture_ring_bytes`, which accepts an integer byte count or a quoted size in B, KiB, MiB or GiB. Use quoted durations such as `"10m"`.
+4. `LASTGASP_DB` for the database path.
+5. Explicit flags, including `--capture=false`. Repeated `--target` or `--app-target` flags replace the corresponding saved list.
+
+Packet capture requires `capture = true` or `--capture`. Presets currently set only the RAM limit. The installed systemd unit passes explicit `--db` and `--addr` flags, so those values take priority over the file. The service must be able to read the default file at startup.
 
 ### Check recorder health
 
@@ -553,6 +585,7 @@ Run `./lastgasp --help` from a local build or `lastgasp --help` after installing
 | --- | --- |
 | `doctor` | One-shot diagnosis of link, address, gateway, Internet and DNS |
 | `serve` | Start continuous recording, optional capture and the local API/dashboard |
+| `config show` / `config validate` | Inspect or check the effective recorder settings without starting it |
 | `status` | Inspect live recorder or stored database health as JSON |
 | `incidents` | List recorded incidents |
 | `show <incident-id>` | Read one incident and its verdict |

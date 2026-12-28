@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LAYERS,
   UnauthorizedError,
@@ -15,6 +15,7 @@ import CoverageBar from "../components/CoverageBar";
 import IncidentBadge, { incidentTone } from "../components/IncidentBadge";
 
 interface Props {
+  connected: boolean;
   onUnauthorized: () => void;
   navigate: (hash: string) => void;
 }
@@ -28,11 +29,14 @@ interface Band {
   detail: string;
 }
 
-const RANGES: { label: string; hours: number }[] = [
-  { label: "1 h", hours: 1 },
-  { label: "6 h", hours: 6 },
-  { label: "24 h", hours: 24 },
-  { label: "7 d", hours: 168 },
+const REQUEST_TIMEOUT_MS = 30_000;
+
+// Longer windows scan more samples and use coarser buckets.
+const RANGES = [
+  { label: "1 h", hours: 1, refreshMs: 10_000 },
+  { label: "6 h", hours: 6, refreshMs: 10_000 },
+  { label: "24 h", hours: 24, refreshMs: 30_000 },
+  { label: "7 d", hours: 168, refreshMs: 60_000 },
 ];
 
 const BAND_COLORS: Record<BandKind, string> = {
@@ -134,46 +138,90 @@ interface TooltipState {
   lines: string[];
 }
 
-export default function TimelineScreen({ onUnauthorized }: Props) {
-  const [hours, setHours] = useState(24);
+export default function TimelineScreen({ connected, onUnauthorized }: Props) {
+  const [range, setRange] = useState(RANGES[2]);
+  const { hours, refreshMs } = range;
   const [tl, setTl] = useState<Timeline | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [tip, setTip] = useState<TooltipState | null>(null);
-  const [cursor, setCursor] = useState(50);
+  const [selectedAt, setSelectedAt] = useState<number | null>(null);
+  const [updatedAt, setUpdatedAt] = useState("");
   const reqSeq = useRef(0);
+  const refresh = useRef<() => void>();
+  const pinnedUntil = selectedAt === null ? undefined : tl?.until;
 
-  const load = useCallback(
-    async (h: number, end: Date) => {
-      const seq = ++reqSeq.current;
+  useEffect(() => {
+    let timer: number | undefined;
+    let request: AbortController | undefined;
+
+    const cancel = () => {
+      clearTimeout(timer);
+      ++reqSeq.current;
+      request?.abort();
+    };
+
+    const load = async () => {
+      if (document.hidden) return;
+      cancel();
+      const seq = reqSeq.current;
+      const controller = new AbortController();
+      request = controller;
+      const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
       setLoading(true);
       try {
-        const start = new Date(end.getTime() - h * 3600 * 1000);
-        const doc = await getTimeline(start, end);
+        const end = pinnedUntil ? new Date(pinnedUntil) : new Date();
+        const start = new Date(end.getTime() - hours * 3600 * 1000);
+        const doc = await getTimeline(start, end, controller.signal);
         if (seq !== reqSeq.current) return;
         setTl(doc);
+        setTip(null);
+        setUpdatedAt(new Date().toISOString());
         setError("");
       } catch (err) {
+        if (seq !== reqSeq.current) return;
         if (err instanceof UnauthorizedError) {
           onUnauthorized();
           return;
         }
-        if (seq !== reqSeq.current) return;
-        setError(err instanceof Error ? err.message : String(err));
+        const message = err instanceof Error ? err.message : String(err);
+        setError(controller.signal.aborted ? "Request timed out" : message);
       } finally {
-        if (seq === reqSeq.current) setLoading(false);
+        clearTimeout(timeout);
+        if (seq === reqSeq.current) {
+          request = undefined;
+          setLoading(false);
+          // Schedule after completion so a slow query never overlaps the next poll.
+          if (!pinnedUntil) timer = window.setTimeout(load, refreshMs);
+        }
       }
-    },
-    [onUnauthorized],
-  );
+    };
 
-  useEffect(() => {
-    void load(hours, new Date());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hours, load]);
+    const sync = () => {
+      if (document.hidden || pinnedUntil) {
+        cancel();
+        setLoading(false);
+      } else {
+        void load();
+      }
+    };
+    refresh.current = load;
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("online", sync);
+    sync();
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("online", sync);
+      cancel();
+    };
+  }, [hours, refreshMs, pinnedUntil, onUnauthorized]);
 
   const startMs = tl ? new Date(tl.since).getTime() : 0;
   const endMs = tl ? new Date(tl.until).getTime() : 0;
+  const inspectionTime = selectedAt ?? endMs;
+  const cursor = ((inspectionTime - startMs) / Math.max(1, endMs - startMs)) * 100;
+  // The visible window ends at the right edge of its last half-open bucket.
+  const inspect = Math.min(cursor, 100 - 1e-9);
   const byLayer = useMemo(() => {
     const m = new Map<string, TimelineLayer>();
     for (const l of tl?.layers || []) m.set(l.layer, l);
@@ -202,12 +250,6 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
     return out;
   }, [tl, startMs, endMs, hours]);
 
-  const refresh = () => {
-    const now = new Date();
-
-    void load(hours, now);
-  };
-
   return (
     <div>
       <div className="page-head">
@@ -223,9 +265,16 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
                   : "no samples"}
               </>
             ) : (
-              "Loading…"
+              error ? "Timeline unavailable" : "Loading…"
             )}
           </p>
+          {tl && (
+            <p className="small">
+              {error || !connected ? "Stale" : pinnedUntil ? "Inspecting history" : "Live"}
+              {" · Last updated "}
+              {fmtClock(updatedAt)}
+            </p>
+          )}
         </div>
         <div className="row">
           <div className="seg" role="group" aria-label="Time range">
@@ -234,13 +283,22 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
                 aria-pressed={hours === r.hours}
                 key={r.hours}
                 className={hours === r.hours ? "on" : ""}
-                onClick={() => setHours(r.hours)}
+                onClick={() => {
+                  setSelectedAt(null);
+                  setTip(null);
+                  setRange(r);
+                }}
               >
                 {r.label}
               </button>
             ))}
           </div>
-          <button className="btn small" onClick={refresh} disabled={loading}>
+          {pinnedUntil && (
+            <button className="btn small" onClick={() => setSelectedAt(null)}>
+              Resume live
+            </button>
+          )}
+          <button className="btn small" onClick={() => refresh.current?.()} disabled={loading}>
             {loading ? "Refreshing…" : "Refresh"}
           </button>
         </div>
@@ -250,7 +308,7 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
         <div className="error-box">
           Could not load the timeline: {error}
           <div style={{ marginTop: 10 }}>
-            <button className="btn small" onClick={refresh}>
+            <button className="btn small" onClick={() => refresh.current?.()} disabled={loading}>
               Retry
             </button>
           </div>
@@ -290,10 +348,15 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
                     </div>
                     <div
                       className="tl-track"
+                      onClick={(e) => {
+                        if (e.target instanceof HTMLButtonElement) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        setSelectedAt(startMs + ratio * span);
+                      }}
                       onMouseMove={(e) => {
                         const rect = e.currentTarget.getBoundingClientRect();
                         const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                        setCursor(ratio * 100);
                         const at = startMs + ratio * span;
                         const iso = new Date(at).toISOString();
                         const band = bands.find((b) => ratio * 100 >= b.left && ratio * 100 <= b.left + b.width);
@@ -314,7 +377,7 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
                         });
                       }}
                     >
-                      <i className="cursor" style={{ left: cursor + "%" }} />
+                      <i className="cursor" style={{ left: cursor === 100 ? "calc(100% - 2px)" : cursor + "%" }} />
                       {/* base unknown */}
                       <div className="tl-band" style={{ left: "0%", width: "100%", background: BAND_COLORS.unknown }} />
                       {bands.map((b, i) => (
@@ -378,16 +441,17 @@ export default function TimelineScreen({ onUnauthorized }: Props) {
                 max="100"
                 step="0.01"
                 aria-label="Inspect timeline"
+                aria-valuetext={fmtTime(new Date(inspectionTime).toISOString())}
                 value={cursor}
-                onChange={(e) => setCursor(+e.target.value)}
+                onChange={(e) => setSelectedAt(startMs + ((endMs - startMs) * +e.target.value) / 100)}
               />
             </div>
             <output className="inspection">
-              {fmtTime(new Date(startMs + ((endMs - startMs) * cursor) / 100).toISOString())} ·{" "}
-              {gaps.some((g) => cursor >= g.left && cursor < g.left + g.width)
+              {fmtTime(new Date(inspectionTime).toISOString())} ·{" "}
+              {gaps.some((g) => inspect >= g.left && inspect < g.left + g.width)
                 ? "No coverage"
                 : LAYERS.map((name) => {
-                    const band = tracks.get(name)?.find((b) => cursor >= b.left && cursor < b.left + b.width);
+                    const band = tracks.get(name)?.find((b) => inspect >= b.left && inspect < b.left + b.width);
                     return name + " " + (band?.kind ?? "unknown");
                   }).join(" · ")}
             </output>

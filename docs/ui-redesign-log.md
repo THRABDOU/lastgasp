@@ -27,9 +27,13 @@ The Windows amd64 baseline used Go 1.27.5 and Node 24.12. Baseline Go tests, vet
 - The five CI fuzz targets passed eight-second smoke runs with three workers each.
 - `go run tools/demogif/main.go` generated [the CLI demo](demo.gif) from the real replay. The [MEDUSA animation](medusa.gif) uses the Canvas renderer with the sample layer states at 03:12:05 UTC from `go run tools/ui-fixture/main.go`. Offscreen Canvas frames were inspected for silhouette, spacing, motion and filament contrast, then the strands were refined. The GIF shows ambient motion with fixed observations.
 
+## Live Timeline verification on 2026-12-28
+
+The [browser harness](../web/visual-test.cjs) passed on Windows amd64 with headless Chromium. It captured the Now, Timeline and Incident screens at all four sizes with zero horizontal overflow. The simulated clock checks passed for all four Timeline ranges. A separate live 1h check used the embedded dashboard and a local TCP endpoint. [Test conditions and remaining Linux checks](../handoff.md#live-timeline-v02)
+
 ## Pending verification
 
-The browser harness in web/visual-test.cjs requires Playwright Core with Chromium, a local build and Go. From the repository root, `node web/visual-test.cjs` targets 1440×900, 1024×768, 768×1024 and 390×844. It intercepts requests with an offline fixture derived from the example bundle, simulates an open incident on Now and marks screenshots DEMO. The optional `--before` run expects the original built files in dist/before. Screenshot output directories are dist/visual and dist/baseline. Browser execution awaits user permission. Page screenshots, interactive visual refinement, zoom, print inspection and browser frame-time measurements remain open.
+The browser harness in web/visual-test.cjs requires Playwright Core with Chromium, a local build and Go. From the repository root, `node web/visual-test.cjs` targets 1440×900, 1024×768, 768×1024 and 390×844. It intercepts requests with an offline fixture derived from the example bundle, simulates an open incident on Now and marks screenshots DEMO. The optional `--before` run expects the original built files in dist/before. Screenshot output directories are dist/visual and dist/baseline. Interactive visual refinement, zoom, print inspection and browser frame-time measurements remain open.
 
 The local race command requires CGO and a suitable compiler. Linux network namespaces, live soak, systemd installation, release packaging, seven-day hardware validation, desktop Wireshark review, external testers and a tagged release remain unverified here.
 

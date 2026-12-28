@@ -36,6 +36,7 @@ served from the binary and never fetched from a CDN.
 | `github.com/mdlayher/wifi` | v0.10.0 | MIT |
 | `github.com/miekg/dns` | v1.1.74 | BSD-3-Clause |
 | `github.com/ncruces/go-strftime` | v1.1.0 | MIT |
+| `github.com/pelletier/go-toml/v2` | v2.4.3 | MIT |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |
 | `github.com/russross/blackfriday/v2` | v2.1.0 | BSD-2-Clause |
 | `github.com/spf13/cobra` | v1.10.2 | Apache-2.0 |

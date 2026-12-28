@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. Code baseline `57f894c` on `main`. This documentation update adds the live quick start and product plan. Desktop features remain proposed.
+Updated 2026-12-28. Live Timeline is complete. The CLI and service now share configuration loading and validation. The next v0.2 task is atomic configuration updates and retention previews.
 
 ## Start here
 
@@ -21,21 +21,26 @@ Linux supports foreground and systemd recording, deterministic diagnosis, SQLite
 | History | [store.go](internal/store/store.go), [coverage.go](internal/store/coverage.go) | SQLite WAL history persists. Automatic quotas remain open. Abrupt shutdown can overstate coverage until restart. |
 | UI and API | [frontend](web/src), [API](internal/api), [embedding](web/embed.go) | Reuse ABYSSAL and MEDUSA. Preserve read-only browser access. Authorize future settings changes separately. |
 
-## First UI fix — live Timeline (v0.2)
+## Live Timeline (v0.2)
 
-**User report** — During live monitoring, Timeline → Ladder over time only changed after clicking **Refresh**. This is open work in the current web dashboard. See the [acceptance criteria](docs/desktop-roadmap.md#live-timeline).
+**Done.** The embedded frontend was rebuilt. The frontend tests, production build, Go tests and `go vet ./...` passed on Windows amd64.
 
-Start in [Timeline.tsx](web/src/screens/Timeline.tsx). The load effect depends on the time range and load callback. It has no periodic trigger. Reuse the existing timeline request and sequence guard. Schedule a new end time while visible, clean up on navigation and avoid overlapping requests. Keep the last good chart visible during refresh and preserve a selected historical timestamp as the time axis moves.
+The dashboard now refreshes [Timeline](web/src/screens/Timeline.tsx) while the tab is visible. It waits 10 seconds after each request for 1h and 6h, 30 seconds for 24h and 60 seconds for 7d. Longer ranges read more samples per request. Click a track or use the keyboard slider to hold the selected timestamp. **Resume live** fetches the latest window immediately. The header shows the last successful update and marks stale data on disconnect.
 
-Test automatic updates with a simulated clock and changing samples. Cover range changes, stale responses, reconnect, tab visibility, unmount and manual retry. Verify a live outage and recovery without clicking Refresh, then rebuild the tracked frontend assets. This fix can ship independently of configuration and desktop work.
+On Windows amd64, the [Chromium checks](web/visual-test.cjs) passed for simulated outage and recovery in all four ranges, keyboard focus, reconnect, tab visibility, stale responses, manual retry and navigation. The embedded dashboard also passed a live 1h check using the Go recorder with a temporary SQLite database and a loopback TCP endpoint. Stopping and restarting the endpoint changed the internet track from healthy to broken and back, and the incident marker opened and closed automatically.
 
-## Next backend change — v0.2 configuration
+Repeat the [live acceptance test](docs/desktop-roadmap.md#live-timeline) on Linux hardware across all four ranges. The Windows check exercised the TCP probe and the dashboard with a local target.
 
-1. Add a shared Go configuration model and table-driven tests for defaults, presets, byte units, durations, invalid values and precedence. Keep reading existing flags and supported environment variables. A missing config must preserve today's behavior.
-2. Resolve preset values separately from capture consent. Balanced proposes 128 MiB of packet data and 2 GiB of rolling disk for new setups that opt in. A preset alone must never start capture. Until the disk writer exists, report unavailable options clearly.
-3. Connect the resolver to CLI and service startup. Test that omitted flags preserve saved values and explicit flags win. Add redacted configuration display and validation before implementing edits.
-4. Implement atomic configuration updates and retention previews. Test migrations against disposable copies, including old databases and invalid config. Protect the last working settings, user exports and active incidents.
-5. Add bounded history cleanup and low-space behavior. Record decisions on database quota, free-space reserve and protected evidence expiry before v0.3. Benchmark memory on constrained devices before finalizing presets.
+## Shared configuration (v0.2)
+
+The [Go settings model](internal/config/config.go) and [CLI bindings](internal/cli/config.go) load optional TOML settings for `serve`, including systemd startup. `config show` excludes dashboard tokens. `config validate` checks settings before any database or listener is opened. The presets set RAM limits only. Capture needs explicit consent. [Usage and precedence](README.md#save-and-check-recorder-settings)
+
+On Windows amd64, `go test -count=1 ./...` and `go vet ./...` passed. Tests cover missing files, presets, units, invalid values, flag precedence and the database shared by `serve` and offline `status`. Verify the installed service on Linux with a readable default config file and the unit's explicit `--db` and `--addr` flags.
+
+## Next backend changes
+
+1. Implement atomic configuration updates and retention previews. Test migrations against disposable copies, including old databases and invalid config. Protect the last working settings, user exports and active incidents.
+2. Add bounded history cleanup and low-space behavior. Record decisions on database quota, free-space reserve and protected evidence expiry before v0.3. Benchmark memory on constrained devices before finalizing presets.
 
 The next milestone adds the rolling writer and crash recovery. Prototype Wails after OS boundaries are isolated. Decide on the Windows capture backend only after testing driver-free monitoring and reviewing packaging rights.
 

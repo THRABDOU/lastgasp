@@ -42,6 +42,9 @@ func newExportCmd() *cobra.Command {
 			"Exit codes: 0 the bundle was written, 3 usage or environment error.",
 		Args: argsExit(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := clientPaths(cmd, &dbPath, nil); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			id := args[0]
 			out := outPath
@@ -83,6 +86,7 @@ func newExportCmd() *cobra.Command {
 	}
 
 	f := cmd.Flags()
+	addConfigPathFlag(f)
 	f.StringVar(&dbPath, "db", defaultDBPath(), "database to read the incident from")
 	f.StringVar(&outPath, "out", "", "file to write (default: <incident-id>.gasp)")
 	f.BoolVar(&redacted, "redact", false, "remove identifying information from the report and the packets")

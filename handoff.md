@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. The v0.4 host adapters and local control protocol are implemented. Linux hardware validation remains open.
+Updated 2026-12-28. The v0.5 desktop prototype builds on Windows. Linux hardware validation and interactive desktop checks remain open.
 
 ## Start here
 
@@ -59,9 +59,15 @@ The full Go suite and `go vet` passed on Windows amd64. The Linux amd64 build pa
 
 The host adapter supplies snapshots, events, lifecycle, capture and ICMP. The recorder owns the dashboard and optional local control listener together. Desktop discovery requires `serve --control` and a matching local identity. The Windows test suite covers the named pipe. The Linux lab uses a three-second `--capture-after` interval and checks the evidence end time. Production defaults to two minutes.
 
+## Desktop shell (v0.5)
+
+The [desktop module](desktop/main.go) embeds the browser dashboard. Start the recorder with `serve --control` under the same account. The WebView polls status every two seconds through the Go handler. Each request discovers the current recorder and authenticates in Go. Closing the window exits the client. The separate recorder continues running.
+
+From `desktop/`, build with `go build -tags production -ldflags "-H windowsgui" .` on Windows with WebView2 or `go build -tags production,webkit2_41 .` on Linux with GTK 3 and WebKitGTK 4.1 development headers. Run `go test -tags production ./...` on Windows. The reconnect test rotates the recorder port and token. Verify native rendering, keyboard operation, downloads and memory on both platforms.
+
 ## Next backend changes
 
-Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, prototype the Wails desktop using the local control protocol. Decide on the Windows capture backend after testing driver-free monitoring and reviewing packaging rights.
+Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Next, implement guided setup and settings with the shared configuration validator. Decide on the Windows capture backend after testing driver-free monitoring and reviewing packaging rights.
 
 ## Development checks
 

@@ -56,7 +56,12 @@ jobs:
         run: go vet ./...
 
       - name: go test (race)
-        run: go test -race -count=1 ./...
+        run: |
+          set -o pipefail
+          go test -race -count=1 ./... | tee "$RUNNER_TEMP/tests.log" || {
+            awk '/^--- FAIL: / {print "::error::Failed test " $3} /^FAIL[[:space:]]/ {print "::error::Failed package " $2}' "$RUNNER_TEMP/tests.log"
+            exit 1
+          }
 
       - name: build linux/amd64
         run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /dev/null ./cmd/lastgasp
@@ -71,6 +76,28 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "/tmp/lastgasp-tests/${pkg}.test" "./internal/${pkg}"
           done
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o /tmp/lastgasp-tests/web.test ./web
+
+  desktop:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - run: go test -tags production,webkit2_41 ./...
+      - run: go build -tags production,webkit2_41 .
 
   lab:
     name: linux network-namespace lab
@@ -99,7 +126,12 @@ jobs:
           go test -c -o /tmp/lastgasp-lab.test ./lab
 
       - name: run the five-fault lab, the daemon lab, the incident lab and the capture lab
-        run: sudo env LASTGASP_BIN=/tmp/lastgasp-lab-bin /tmp/lastgasp-lab.test -test.v -test.timeout 10m
+        run: |
+          set -o pipefail
+          sudo env LASTGASP_BIN=/tmp/lastgasp-lab-bin /tmp/lastgasp-lab.test -test.v -test.timeout 10m | tee "$RUNNER_TEMP/lab.log" || {
+            awk '/^--- FAIL: / {print "::error::Failed lab " $3}' "$RUNNER_TEMP/lab.log"
+            exit 1
+          }
 
   soak:
     name: short soak (60s live daemon)

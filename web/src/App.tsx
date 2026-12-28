@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { clearToken, getToken, setToken } from "./api";
+import { clearToken, desktop, getToken, setToken } from "./api";
 import { openStatusStream } from "./sse";
 import { getStatus, type Status } from "./api";
 import Now from "./screens/Now";
@@ -74,7 +74,7 @@ function TokenGate({ onToken }: { onToken: (token: string) => void }) {
 export default function App() {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
   const [token, setTokenState] = useState(() => getToken());
-  const [needToken, setNeedToken] = useState(() => !getToken());
+  const [needToken, setNeedToken] = useState(() => !desktop && !getToken());
   const [generation, setGeneration] = useState(0);
 
   useEffect(() => {
@@ -87,7 +87,7 @@ export default function App() {
   }, []);
 
   const onUnauthorized = useCallback(() => {
-    setNeedToken(true);
+    if (!desktop) setNeedToken(true);
   }, []);
 
   const navigate = useCallback((hash: string) => {
@@ -178,7 +178,7 @@ export default function App() {
             {watching ? "Recording" : live ? "Paused" : "Disconnected"}
           </span>
           <span className="local">Local only</span>
-          <button
+          {!desktop && <button
             className="btn small"
             title="Forget the token in this browser"
             onClick={() => {
@@ -192,7 +192,7 @@ export default function App() {
             }}
           >
             Sign out
-          </button>
+          </button>}
         </div>
       </header>
       <main className="content">

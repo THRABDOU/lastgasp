@@ -58,6 +58,8 @@ export function clearToken(): void {
 
 let currentToken = "";
 
+export const desktop = typeof window !== "undefined" && "runtime" in window && "wails" in window;
+
 export function setToken(token: string): void {
   currentToken = token;
   if (token) saveToken(token);
@@ -65,6 +67,7 @@ export function setToken(token: string): void {
 }
 
 export function getToken(): string {
+  if (desktop) return "";
   if (!currentToken) currentToken = readToken();
   return currentToken;
 }

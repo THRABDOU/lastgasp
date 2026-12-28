@@ -16,7 +16,7 @@ These targets guide future development. Older phase documents retain their histo
 | v0.2 | [Live Timeline](#live-timeline), [shared configuration, atomic updates and retention](#configuration-and-administration) implemented. | Verify service access, retention and low-space behavior on Linux hardware. |
 | v0.3 | [Rolling disk capture and recovery](#packet-storage-and-recovery) implemented | Verify bounded rotation, incident protection, restart and power loss on hardware. |
 | v0.4 | Portable service interfaces implemented | Verify Linux regressions and Windows capability reporting on hardware. |
-| v0.5 | Desktop shell | Prototype Wails with ABYSSAL and MEDUSA. Demonstrate packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
+| v0.5 | Wails desktop prototype implemented | Verify packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
 | v0.6 | Guided setup and settings | Complete first run and change privacy, profiles and limits without a terminal. Verify permission denial, cancellation, rollback and headless equivalents. |
 | v0.7 | Linux distribution | Test DEB and RPM installation, launcher, systemd startup, notifications, tray fallback, upgrade and removal on clean systems. |
 | v0.8 | Windows recorder | Verify a Windows Service, interface changes, sleep, resume, diagnosis and replay on Windows hardware. Health monitoring works without a capture driver. |

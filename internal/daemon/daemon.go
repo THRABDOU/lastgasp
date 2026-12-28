@@ -58,6 +58,9 @@ type Options struct {
 	// the build plan (3-of-5 threshold, 30 s recovery, 2-minute flap merge).
 	Detect detect.Config
 
+	// Retention is optional. A nil policy keeps all history.
+	Retention *store.RetentionPolicy
+
 	// Capture turns the flight recorder on. It is off by default.
 	Capture CaptureConfig
 	// CaptureSource replaces the privileged packet socket. Tests use it to
@@ -213,6 +216,9 @@ func New(opts Options) (*Daemon, error) {
 	st, err := store.Open(opts.DBPath)
 	if err != nil {
 		return nil, err
+	}
+	if opts.Retention != nil {
+		st.SetRetention(*opts.Retention)
 	}
 	d := &Daemon{
 		opts:        opts,
@@ -450,11 +456,16 @@ func (d *Daemon) lifecycleConsumer(sub *event.Subscription) {
 func (d *Daemon) flushLoop(ctx context.Context) {
 	t := time.NewTicker(d.opts.FlushInterval)
 	defer t.Stop()
+	var nextCleanup time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case tick := <-t.C:
+			if d.opts.Retention != nil && !tick.Before(nextCleanup) {
+				d.st.Maintain(ctx, d.now())
+				nextCleanup = tick.Add(time.Minute)
+			}
 			_, _ = d.st.Flush(ctx)
 		}
 	}

@@ -38,18 +38,23 @@ type Store struct {
 	db   *sql.DB
 	path string
 
-	mu       sync.Mutex
-	samples  []sampleRow
-	events   []eventRow
-	dropped  int64
-	flushes  int64
-	errors   int64
-	writtenS int64
-	writtenE int64
-	lastAt   time.Time
-	lastDur  time.Duration
-	lastRows int
-	readOnly bool
+	mu        sync.Mutex
+	samples   []sampleRow
+	events    []eventRow
+	dropped   int64
+	flushes   int64
+	errors    int64
+	writtenS  int64
+	writtenE  int64
+	lastAt    time.Time
+	lastDur   time.Duration
+	lastRows  int
+	readOnly  bool
+	flushMu   sync.Mutex
+	inFlight  int
+	policy    *RetentionPolicy
+	storage   StorageStatus
+	freeBytes func(string) (uint64, error)
 }
 
 type sampleRow struct {
@@ -106,19 +111,33 @@ func Open(path string) (*Store, error) {
 // OpenReadOnly opens an existing database without migrating it. It is used by
 // `lastgasp status`, which must never modify evidence.
 func OpenReadOnly(path string) (*Store, error) {
+	return openExisting(path, true)
+}
+
+// OpenForCleanup only opens an existing database. Cleanup checks the schema
+// inside its transaction and never runs migrations or creates a new store.
+func OpenForCleanup(path string) (*Store, error) {
+	return openExisting(path, false)
+}
+
+func openExisting(path string, readOnly bool) (*Store, error) {
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrNoDatabase
 		}
 		return nil, fmt.Errorf("store: stat: %w", err)
 	}
-	db, err := sql.Open("sqlite", dsn(path, true))
+	uri := dsn(path, readOnly)
+	if !readOnly {
+		uri += "&mode=rw"
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
-		return nil, fmt.Errorf("store: open read-only: %w", err)
+		return nil, fmt.Errorf("store: open existing database: %w", err)
 	}
 	db.SetMaxOpenConns(2)
 	db.SetMaxIdleConns(2)
-	return &Store{db: db, path: path, readOnly: true}, nil
+	return &Store{db: db, path: path, readOnly: readOnly}, nil
 }
 
 func dsn(path string, readOnly bool) string {
@@ -336,7 +355,7 @@ func (s *Store) Append(ev event.Event) {
 	ms := ev.At.UnixMilli()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.samples)+len(s.events) >= maxPending {
+	if len(s.samples)+len(s.events)+s.inFlight >= maxPending {
 		s.dropped++
 		return
 	}
@@ -392,9 +411,17 @@ func (s *Store) Flush(ctx context.Context) (FlushResult, error) {
 	if s == nil || s.readOnly {
 		return FlushResult{}, nil
 	}
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+	if s.policy != nil {
+		if err := s.checkSpace(ctx); err != nil {
+			return FlushResult{}, err
+		}
+	}
 	s.mu.Lock()
 	samples, events := s.samples, s.events
 	s.samples, s.events = nil, nil
+	s.inFlight = len(samples) + len(events)
 	s.mu.Unlock()
 
 	res := FlushResult{Samples: len(samples), Events: len(events)}
@@ -406,6 +433,7 @@ func (s *Store) Flush(ctx context.Context) (FlushResult, error) {
 	err := s.write(ctx, samples, events)
 	if err != nil {
 		s.mu.Lock()
+		s.inFlight = 0
 		s.samples = append(samples, s.samples...)
 		s.events = append(events, s.events...)
 		s.errors++
@@ -414,6 +442,7 @@ func (s *Store) Flush(ctx context.Context) (FlushResult, error) {
 	}
 
 	s.mu.Lock()
+	s.inFlight = 0
 	s.flushes++
 	s.writtenS += int64(res.Samples)
 	s.writtenE += int64(res.Events)
@@ -508,16 +537,17 @@ func (s *Store) FlushLoop(ctx context.Context, interval time.Duration) {
 
 // Stats is a snapshot of the writer's health.
 type Stats struct {
-	PendingSamples int64     `json:"pending_samples"`
-	PendingEvents  int64     `json:"pending_events"`
-	SamplesWritten int64     `json:"samples_written"`
-	EventsWritten  int64     `json:"events_written"`
-	Flushes        int64     `json:"flushes"`
-	Errors         int64     `json:"flush_errors"`
-	Dropped        int64     `json:"rows_dropped"`
-	LastFlushAt    time.Time `json:"last_flush_at,omitempty"`
-	LastFlushMS    float64   `json:"last_flush_ms"`
-	LastFlushRows  int       `json:"last_flush_rows"`
+	Storage        *StorageStatus `json:"storage,omitempty"`
+	PendingSamples int64          `json:"pending_samples"`
+	PendingEvents  int64          `json:"pending_events"`
+	SamplesWritten int64          `json:"samples_written"`
+	EventsWritten  int64          `json:"events_written"`
+	Flushes        int64          `json:"flushes"`
+	Errors         int64          `json:"flush_errors"`
+	Dropped        int64          `json:"rows_dropped"`
+	LastFlushAt    time.Time      `json:"last_flush_at,omitempty"`
+	LastFlushMS    float64        `json:"last_flush_ms"`
+	LastFlushRows  int            `json:"last_flush_rows"`
 }
 
 // Stats returns writer counters without touching the disk.
@@ -538,6 +568,10 @@ func (s *Store) Stats() Stats {
 		LastFlushAt:    s.lastAt,
 		LastFlushMS:    float64(s.lastDur.Microseconds()) / 1000,
 		LastFlushRows:  s.lastRows,
+	}
+	if s.policy != nil {
+		snapshot := s.storage
+		st.Storage = &snapshot
 	}
 	return st
 }

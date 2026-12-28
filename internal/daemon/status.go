@@ -56,22 +56,24 @@ type BusStatus struct {
 
 // StoreStatus combines writer-session counters with table totals.
 type StoreStatus struct {
-	SamplesTotal   int64     `json:"samples_total"`
-	EventsTotal    int64     `json:"events_total"`
-	SamplesWritten int64     `json:"samples_written"`
-	EventsWritten  int64     `json:"events_written"`
-	PendingSamples int64     `json:"pending_samples"`
-	PendingEvents  int64     `json:"pending_events"`
-	Flushes        int64     `json:"flushes"`
-	FlushErrors    int64     `json:"flush_errors"`
-	RowsDropped    int64     `json:"rows_dropped"`
-	LastFlushAt    time.Time `json:"last_flush_at,omitempty"`
-	LastFlushMS    float64   `json:"last_flush_ms"`
-	LastFlushRows  int       `json:"last_flush_rows"`
+	Storage        *store.StorageStatus `json:"storage,omitempty"`
+	SamplesTotal   int64                `json:"samples_total"`
+	EventsTotal    int64                `json:"events_total"`
+	SamplesWritten int64                `json:"samples_written"`
+	EventsWritten  int64                `json:"events_written"`
+	PendingSamples int64                `json:"pending_samples"`
+	PendingEvents  int64                `json:"pending_events"`
+	Flushes        int64                `json:"flushes"`
+	FlushErrors    int64                `json:"flush_errors"`
+	RowsDropped    int64                `json:"rows_dropped"`
+	LastFlushAt    time.Time            `json:"last_flush_at,omitempty"`
+	LastFlushMS    float64              `json:"last_flush_ms"`
+	LastFlushRows  int                  `json:"last_flush_rows"`
 }
 
 func storeStatus(s store.Stats) StoreStatus {
 	return StoreStatus{
+		Storage:        s.Storage,
 		SamplesWritten: s.SamplesWritten,
 		EventsWritten:  s.EventsWritten,
 		PendingSamples: s.PendingSamples,
@@ -239,6 +241,9 @@ func (d *Daemon) Status(ctx context.Context) Status {
 
 	sstats := d.st.Stats()
 	st.Store = storeStatus(sstats)
+	if storage := st.Store.Storage; storage != nil && storage.Paused {
+		st.Notes = append(st.Notes, "history writes paused: "+storage.Reason)
+	}
 	st.Store.SamplesTotal, _ = d.st.CountSamples(ctx, time.Unix(0, 0))
 	st.Store.EventsTotal, _ = d.st.CountEvents(ctx, time.Unix(0, 0))
 

@@ -19,36 +19,64 @@ import (
 
 	"github.com/lanpus/lastgasp/internal/capture"
 	"github.com/lanpus/lastgasp/internal/daemon"
+	"github.com/lanpus/lastgasp/internal/store"
 )
 
 // Settings contains only non-secret recorder settings. The UI token stays in its
 // separate token file and is never part of the configuration or its display.
 type Settings struct {
-	Preset           string   `toml:"preset,omitempty"`
-	DB               string   `toml:"db"`
-	Addr             string   `toml:"addr"`
-	Iface            string   `toml:"iface"`
-	Timeout          Duration `toml:"timeout"`
-	GatewayInterval  Duration `toml:"gateway_interval"`
-	InternetInterval Duration `toml:"internet_interval"`
-	DNSInterval      Duration `toml:"dns_interval"`
-	AppInterval      Duration `toml:"app_interval"`
-	MonitorInterval  Duration `toml:"monitor_interval"`
-	Targets          []string `toml:"targets"`
-	AppTargets       []string `toml:"app_targets"`
-	PublicDNS        string   `toml:"public_dns"`
-	DNSName          string   `toml:"dns_name"`
-	NoICMP           bool     `toml:"no_icmp"`
-	Budget           int      `toml:"budget"`
-	Parallel         int      `toml:"parallel"`
-	Capture          bool     `toml:"capture"`
-	CaptureIface     string   `toml:"capture_iface"`
-	CaptureProfile   string   `toml:"capture_profile"`
-	CapturePromisc   bool     `toml:"capture_promiscuous"`
-	CaptureDir       string   `toml:"capture_dir"`
-	RingBytes        Bytes    `toml:"capture_ring_bytes"`
-	RingAge          Duration `toml:"capture_ring_age"`
-	NoUI             bool     `toml:"no_ui"`
+	Preset           string     `toml:"preset,omitempty"`
+	DB               string     `toml:"db"`
+	Addr             string     `toml:"addr"`
+	Iface            string     `toml:"iface"`
+	Timeout          Duration   `toml:"timeout"`
+	GatewayInterval  Duration   `toml:"gateway_interval"`
+	InternetInterval Duration   `toml:"internet_interval"`
+	DNSInterval      Duration   `toml:"dns_interval"`
+	AppInterval      Duration   `toml:"app_interval"`
+	MonitorInterval  Duration   `toml:"monitor_interval"`
+	Targets          []string   `toml:"targets"`
+	AppTargets       []string   `toml:"app_targets"`
+	PublicDNS        string     `toml:"public_dns"`
+	DNSName          string     `toml:"dns_name"`
+	NoICMP           bool       `toml:"no_icmp"`
+	Budget           int        `toml:"budget"`
+	Parallel         int        `toml:"parallel"`
+	Capture          bool       `toml:"capture"`
+	CaptureIface     string     `toml:"capture_iface"`
+	CaptureProfile   string     `toml:"capture_profile"`
+	CapturePromisc   bool       `toml:"capture_promiscuous"`
+	CaptureDir       string     `toml:"capture_dir"`
+	RingBytes        Bytes      `toml:"capture_ring_bytes"`
+	RingAge          Duration   `toml:"capture_ring_age"`
+	NoUI             bool       `toml:"no_ui"`
+	Retention        *Retention `toml:"retention,omitempty"`
+}
+
+// Retention remains advisory unless the operator explicitly enables it.
+type Retention struct {
+	Enforce      bool      `toml:"enforce,omitempty"`
+	RawAge       *Duration `toml:"raw_age,omitempty"`
+	RollupAge    *Duration `toml:"rollup_age,omitempty"`
+	DiskBytes    *Bytes    `toml:"disk_bytes,omitempty"`
+	ReserveBytes *Bytes    `toml:"reserve_bytes,omitempty"`
+}
+
+func (r *Retention) Policy() store.RetentionPolicy {
+	p := store.RetentionPolicy{DiskBytes: 1 << 30, ReserveBytes: 256 << 20}
+	if r.RawAge != nil {
+		p.RawAge = time.Duration(*r.RawAge)
+	}
+	if r.RollupAge != nil {
+		p.RollupAge = time.Duration(*r.RollupAge)
+	}
+	if r.DiskBytes != nil {
+		p.DiskBytes = int64(*r.DiskBytes)
+	}
+	if r.ReserveBytes != nil {
+		p.ReserveBytes = int64(*r.ReserveBytes)
+	}
+	return p
 }
 
 func Defaults() Settings {
@@ -88,24 +116,41 @@ func DefaultPath() string {
 // Load treats an absent default file as an empty configuration. An explicit
 // path must exist so a typo cannot silently start a different recorder.
 func Load(path string, required bool) (Settings, error) {
-	s := Defaults()
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) && !required {
-		return s, nil
+		return Defaults(), nil
 	}
 	if err != nil {
 		return Settings{}, fmt.Errorf("config: %w", err)
 	}
 	defer file.Close()
-	const maxSize = 1 << 20
-	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
+	data, err := Read(file)
 	if err != nil {
-		return Settings{}, fmt.Errorf("config: %w", err)
+		return Settings{}, err
+	}
+	s, err := Parse(data)
+	if db := os.Getenv("LASTGASP_DB"); db != "" {
+		s.DB = db
+	}
+	return s, err
+}
+
+const maxSize = 1 << 20
+
+func Read(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
 	}
 	if len(data) > maxSize {
-		return Settings{}, errors.New("config: file exceeds 1 MiB")
+		return nil, errors.New("config: file exceeds 1 MiB")
 	}
+	return data, nil
+}
 
+// Parse decodes saved settings before applying environment and flag overrides.
+func Parse(data []byte) (Settings, error) {
+	s := Defaults()
 	// Read the preset first so every explicitly saved value wins, regardless
 	// of its position in the file. Presets never grant capture consent.
 	var header struct {
@@ -129,9 +174,6 @@ func Load(path string, required bool) (Settings, error) {
 	if err := decoder.Decode(&s); err != nil {
 		return Settings{}, decodeError(err)
 	}
-	if db := os.Getenv("LASTGASP_DB"); db != "" {
-		s.DB = db
-	}
 	return s, nil
 }
 
@@ -141,7 +183,7 @@ func decodeError(err error) error {
 	if errors.As(err, &unknown) {
 		key := strings.Join(unknown.Errors[0].Key(), ".")
 		switch key {
-		case "rolling_disk", "segment_size", "retention":
+		case "rolling_disk", "segment_size", "retention.incident_age":
 			return fmt.Errorf("config: %s is unavailable until storage management is implemented", key)
 		default:
 			return fmt.Errorf("config: unknown setting %q", key)
@@ -159,6 +201,24 @@ func decodeError(err error) error {
 // binding an address. Both config commands use the same checks as serve.
 func (s Settings) DaemonOptions() (daemon.Options, error) {
 	var opts daemon.Options
+	if r := s.Retention; r != nil {
+		if r.RawAge == nil && r.RollupAge == nil {
+			return opts, errors.New("config: retention requires raw_age or rollup_age")
+		}
+		if (r.RawAge != nil && *r.RawAge <= 0) || (r.RollupAge != nil && *r.RollupAge <= 0) {
+			return opts, errors.New("config: retention ages must be positive")
+		}
+		p := r.Policy()
+		if p.DiskBytes <= 0 || p.ReserveBytes <= 0 {
+			return opts, errors.New("config: disk_bytes and reserve_bytes must be positive")
+		}
+		if r.Enforce {
+			if r.RawAge != nil && p.RawAge < 10*time.Minute {
+				return opts, errors.New("config: enforced raw_age must cover at least 10 minutes of detector context")
+			}
+			opts.Retention = &p
+		}
+	}
 	if strings.TrimSpace(s.DB) == "" || strings.ContainsRune(s.DB, 0) {
 		return opts, errors.New("config: db must be a valid nonempty path")
 	}
@@ -204,6 +264,7 @@ func (s Settings) DaemonOptions() (daemon.Options, error) {
 		}
 	}
 	return daemon.Options{
+		Retention:        opts.Retention,
 		DBPath:           s.DB,
 		Iface:            s.Iface,
 		Timeout:          time.Duration(s.Timeout),

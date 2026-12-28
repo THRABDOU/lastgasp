@@ -165,6 +165,44 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 
 // --- tests ---------------------------------------------------------------------
 
+func TestRecorderContinuesProbingUnderStoragePressure(t *testing.T) {
+	opts := fastOptions(t)
+	opts.Retention = &store.RetentionPolicy{
+		RawAge: time.Hour, DiskBytes: 1 << 30, ReserveBytes: 1<<63 - 1,
+	}
+	r := startDaemon(t, opts)
+	ctx := context.Background()
+	waitFor(t, 5*time.Second, "storage pause and continuing probes", func() bool {
+		st := r.d.Status(ctx)
+		return st.Store.Storage != nil && st.Store.Storage.Paused && st.Probes["internet"].Probes >= 2
+	})
+	st := r.d.Status(ctx)
+	if st.Store.SamplesWritten != 0 || st.Store.PendingSamples == 0 || st.Store.Storage.Reason == "" {
+		t.Fatalf("unexpected storage status: %+v", st.Store)
+	}
+	if err := r.stop(t); err == nil {
+		t.Fatal("shutdown silently discarded pending observations")
+	}
+}
+
+func TestRecorderRunsRetentionAtStartup(t *testing.T) {
+	opts := fastOptions(t)
+	s, err := store.Open(opts.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Append(event.New(time.Now().Add(-48*time.Hour), "eth0", event.LayerLink, event.KindLinkState, nil))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	opts.Retention = &store.RetentionPolicy{RawAge: time.Hour, DiskBytes: 1 << 30, ReserveBytes: 1}
+	r := startDaemon(t, opts)
+	waitFor(t, 5*time.Second, "automatic retention", func() bool {
+		st := r.d.Status(context.Background())
+		return st.Store.Storage != nil && st.Store.Storage.DeletedEvents == 1 && st.Store.SamplesWritten > 0
+	})
+}
+
 func TestDaemonRecordsProbesEventsCoverageAndMemory(t *testing.T) {
 	opts := fastOptions(t)
 	r := startDaemon(t, opts)

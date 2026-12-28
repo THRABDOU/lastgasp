@@ -351,6 +351,42 @@ Settings apply in this order, with later values taking priority.
 
 Packet capture requires `capture = true` or `--capture`. Presets currently set only the RAM limit. The installed systemd unit passes explicit `--db` and `--addr` flags, so those values take priority over the file. The service must be able to read the default file at startup.
 
+### Preview and apply configuration changes
+
+Prepare a complete replacement file, including the settings you want to keep. Add the following optional section at the end to preview raw samples and events older than 48 hours and minute rollups older than 90 days.
+
+```toml
+[retention]
+raw_age = "48h"
+rollup_age = "2160h"
+```
+
+```sh
+./lastgasp config edit --config ./recorder.toml --from ./proposed.toml
+./lastgasp config edit --config ./recorder.toml --from ./proposed.toml --apply
+./lastgasp storage cleanup --config ./recorder.toml --dry-run
+```
+
+The first command previews the proposed settings and counts eligible and protected rows. Use `--from -` to read TOML from standard input. The second command validates the file again, backs up the previous working version to `recorder.toml.bak` and replaces the configuration atomically. Restart the recorder to load the new settings.
+
+The preview uses the proposed database path, subject to `LASTGASP_DB`. Pass `--db` to inspect a different database, such as the path in the systemd unit. With `config edit`, this override applies only to the preview. For a one-time comparison, use `storage cleanup --dry-run --raw-age 72h --rollup-age 2160h`.
+
+### Limit stored history
+
+Saved ages are advisory by default. To remove one batch, run `storage cleanup --config ./recorder.toml --apply` after reviewing the dry run. Each transaction removes up to 512 eligible rows from each configured table. Cleanup protects open and closed incident windows, skips incomplete minute buckets and leaves incident records, captures, coverage and exports untouched. Omit an age to keep that category indefinitely.
+
+To enable automatic cleanup, add these settings to the same `[retention]` section and restart the recorder.
+
+```toml
+enforce = true
+disk_bytes = "1 GiB"
+reserve_bytes = "256 MiB"
+```
+
+The recorder runs one batch at startup and once per minute. Keep at least 10 minutes of raw history for detector context. The default thresholds shown above apply only with enforcement enabled. When live SQLite pages reach the database threshold or free space reaches the reserve, the recorder pauses sample and event writes and keeps probing. It retries on the next flush. The bounded queue holds up to 50,000 observations and counts drops when full. Cleanup waits for free space above the reserve. Packet freezes also check the reserve on the evidence volume.
+
+Use `storage status --config ./recorder.toml` to compare live SQLite pages with physical database, WAL and SHM file sizes. The database threshold is checked before each batch, so a batch can cross it. SQLite can reuse freed pages without shrinking the file. `lastgasp status` reports the pause reason and cleanup totals in `store.storage` when enforcement is enabled.
+
 ### Check recorder health
 
 The `status` command produces JSON. In a separate terminal:
@@ -445,7 +481,7 @@ Keep the database and its associated WAL files together. The database file alone
 
 The packet buffer is bounded in memory to 64 MiB or ten minutes by default. Closed-incident packet selections have a default 16 MiB cap on retained frame bytes, with pcapng container overhead in addition. Longer or older incident windows can have missing packets or a truncation note.
 
-Probe history, minute rollups and incidents accumulate in SQLite. The build plan specifies retention targets of 48 hours for raw samples, 90 days for rollups and incidents, and a 1 GB database quota. Automatic expiration and quota enforcement are not implemented in the current recorder. Monitor disk usage and plan long-running storage accordingly.
+Probe history, minute rollups and incidents accumulate in SQLite. Optional [retention limits](#limit-stored-history) cover raw observations and rollups. Incident records and saved packet evidence remain protected, so monitor their growth separately.
 
 ```sh
 sudo du -sh /var/lib/lastgasp
@@ -586,6 +622,10 @@ Run `./lastgasp --help` from a local build or `lastgasp --help` after installing
 | `doctor` | One-shot diagnosis of link, address, gateway, Internet and DNS |
 | `serve` | Start continuous recording, optional capture and the local API/dashboard |
 | `config show` / `config validate` | Inspect or check the effective recorder settings without starting it |
+| `config edit --from FILE` | Preview a replacement TOML file and save it with `--apply` |
+| `storage cleanup --dry-run` | Count history eligible for future cleanup and rows protected by incidents |
+| `storage cleanup --apply` | Remove one bounded batch of eligible history |
+| `storage status` | Measure SQLite usage, database files and free disk space |
 | `status` | Inspect live recorder or stored database health as JSON |
 | `incidents` | List recorded incidents |
 | `show <incident-id>` | Read one incident and its verdict |
@@ -792,7 +832,7 @@ The current development stage includes these outstanding limitations and release
 | Real hardware | Seven-day Pi and laptop soaks and physical network/service transitions remain open |
 | Evidence validation | Real desktop Wireshark and real IPv6/DHCPv6 redaction validation remain open |
 | Power-loss recovery | Durable capture ring, stronger transaction durability and exact downtime coverage reconstruction remain open |
-| Storage management | Planned automatic database retention and quota enforcement remain open |
+| Storage management | Opt-in age cleanup and low-space pauses are implemented. Hardware validation and evidence expiry remain open. |
 | Independent testers | Outside-tester installation and diagnosis evaluation remains open |
 | Publication | Final package contents and formal tagged release remain open |
 

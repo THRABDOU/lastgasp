@@ -332,6 +332,12 @@ func (d *Daemon) captureIncident(ctx context.Context, inc store.Incident) {
 		d.capture.fail(fmt.Errorf("capture: evidence directory: %w", err))
 		return
 	}
+	// Allow for the pcapng headers, padding and per-packet metadata.
+	estimate := int64(freeze.Bytes) + int64(len(freeze.Packets))*64 + 4096
+	if err := d.st.CheckEvidenceSpace(d.capture.cfg.EvidenceDir, estimate); err != nil {
+		d.capture.fail(err)
+		return
+	}
 	path := filepath.Join(d.capture.cfg.EvidenceDir, inc.ID+".pcapng")
 	f, err := os.Create(path)
 	if err != nil {

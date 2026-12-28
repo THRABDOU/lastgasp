@@ -13,7 +13,7 @@ These targets guide future development. Older phase documents retain their histo
 | Target | Deliverable | Completion criteria |
 | --- | --- | --- |
 | v0.1 | Linux baseline | Record results against the existing [release checks](release-roadmap.md). Document unresolved limits in any preview. Track open durability work in v0.2–0.3. |
-| v0.2 | [Live Timeline](#live-timeline) **done**. [Shared configuration](#configuration-and-administration) **in progress**. Atomic updates and retention previews come next. | CLI and service resolve the same validated settings. Existing deployments still work. SQLite cleanup respects age and byte limits in tests. |
+| v0.2 | [Live Timeline](#live-timeline), [shared configuration, atomic updates and retention](#configuration-and-administration) implemented. | Verify service access, retention and low-space behavior on Linux hardware. |
 | v0.3 | Rolling disk capture and recovery | Rotation stays bounded, incidents preserve available evidence from detection, and storage failures leave diagnostics running. Test restart and power loss on hardware. |
 | v0.4 | Portable service interfaces | Isolate OS monitoring, lifecycle, capture, paths and local communication. Linux passes regressions. Windows builds and reports unsupported capabilities accurately. |
 | v0.5 | Desktop shell | Prototype Wails with ABYSSAL and MEDUSA. Demonstrate packaged windows on both platforms, authenticated service access, reconnect and independent window closure. |
@@ -71,7 +71,7 @@ Allow smaller budgets and RAM-only capture. Reject invalid units, overflow, segm
 | Operational logs | Rotate within 100 MiB |
 | User exports | User-managed, excluded from cleanup |
 
-Define a database quota and filesystem reserve before shipping disk capture. Include SQLite WAL, pending writes and temporary files in space estimates. If protected files fill the budget, pause new packet writes, warn the user and continue health checks. Never silently delete protected evidence or user exports.
+The opt-in v0.2 policy uses a 1 GiB live-page threshold and 256 MiB free-space reserve by default. It reports physical database files including WAL and SHM separately. For rolling disk capture, include pending writes and temporary files in space estimates. If protected files fill the budget, pause new packet writes, warn the user and continue health checks. Never silently delete protected evidence or user exports.
 
 ### Storage planner
 
@@ -89,17 +89,18 @@ Divide usable rolling bytes by measured stored bytes per second to estimate hist
 
 **Implemented.** The recorder reads `/etc/lastgasp/config.toml` on Linux and `%ProgramData%\LastGasp\config.toml` on Windows. Defaults, preset, saved overrides, `LASTGASP_DB` and explicit flags apply in increasing priority. `lastgasp config show` and `lastgasp config validate` use the same validation as `serve`. The current presets set packet RAM limits only. [Configuration examples](../README.md#save-and-check-recorder-settings)
 
-**Next.** Validate before atomic replacement, preserve a working configuration and preview data loss before shortening retention. Store desktop preferences per user.
+**Implemented.** `config edit --from FILE` previews a complete replacement. `--apply` validates and saves the file atomically with a backup. `storage cleanup --dry-run` previews age limits for samples, events and minute rollups while protecting incident windows. [Preview and apply changes](../README.md#preview-and-apply-configuration-changes)
+
+**Implemented.** `storage cleanup --apply` removes a single bounded batch. Automatic cleanup requires `enforce = true`. The recorder pauses history writes under pressure and keeps probing. [Retention and storage status](../README.md#limit-stored-history)
+
+**Next.** Test the policy on constrained hardware. Define expiry for protected evidence before enabling any automatic evidence removal. Store desktop preferences per user.
 
 Proposed CLI equivalents for the graphical controls
 
 ```text
 lastgasp setup
-lastgasp config edit
 lastgasp config preset balanced
-lastgasp storage status
 lastgasp storage estimate
-lastgasp storage cleanup --dry-run
 ```
 
 Use shared validation for interactive and unattended deployments. Require administrator authorization for machine-wide changes.

@@ -13,7 +13,72 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/lanpus/lastgasp/internal/config"
+	"github.com/lanpus/lastgasp/internal/event"
+	"github.com/lanpus/lastgasp/internal/store"
 )
+
+func TestConfigEditAndRetentionPreview(t *testing.T) {
+	t.Setenv("LASTGASP_DB", "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	db := filepath.Join(dir, "test.db")
+	s, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Append(event.New(time.Now().Add(-72*time.Hour), "eth0", event.LayerLink, event.KindLinkState, nil))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Sprintf("db = '%s'\n[retention]\nraw_age = '48h'\nrollup_age = '2160h'\n", db)
+	args := []string{"config", "edit", "--config", path, "--from", "-"}
+	out, err := runCLIIn(data, args...)
+	if err != nil || !strings.Contains(out, "Events: 1 eligible") {
+		t.Fatalf("edit preview: %s, %v", out, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("preview wrote the configuration")
+	}
+	if _, err := runCLIIn(data, append(args, "--apply", "--capture")...); exitCodeOf(t, err) != ExitUsage {
+		t.Fatal("edit accepted an override outside the replacement file")
+	}
+	if out, err := runCLIIn(data, append(args, "--apply")...); err != nil {
+		t.Fatalf("apply: %s, %v", out, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != data {
+		t.Fatalf("saved configuration: %q, %v", got, err)
+	}
+	out, err = runCLI("config", "show", "--config", path)
+	if err != nil || !strings.Contains(out, "[retention]") || !strings.Contains(out, "raw_age") {
+		t.Fatalf("show saved retention: %s, %v", out, err)
+	}
+	out, err = runCLI("storage", "cleanup", "--config", path, "--dry-run")
+	if err != nil || !strings.Contains(out, "Events: 1 eligible") {
+		t.Fatalf("cleanup preview: %s, %v", out, err)
+	}
+	out, err = runCLI("storage", "cleanup", "--config", path, "--dry-run", "--raw-age", "96h")
+	if err != nil || !strings.Contains(out, "Events: 0 eligible") {
+		t.Fatalf("override: %s, %v", out, err)
+	}
+	if _, err := runCLI("storage", "cleanup", "--config", path); exitCodeOf(t, err) != ExitUsage {
+		t.Fatal("cleanup without --dry-run accepted")
+	}
+	if _, err := runCLI("storage", "cleanup", "--config", path, "--dry-run", "--apply"); exitCodeOf(t, err) != ExitUsage {
+		t.Fatal("conflicting cleanup flags accepted")
+	}
+	out, err = runCLI("storage", "status", "--config", path)
+	if err != nil || !strings.Contains(out, "Live SQLite pages:") {
+		t.Fatalf("storage status: %s, %v", out, err)
+	}
+	out, err = runCLI("storage", "cleanup", "--config", path, "--apply")
+	if err != nil || !strings.Contains(out, "Events: 1") {
+		t.Fatalf("cleanup apply: %s, %v", out, err)
+	}
+	out, err = runCLI("storage", "cleanup", "--config", path, "--dry-run")
+	if err != nil || !strings.Contains(out, "Events: 0 eligible") {
+		t.Fatalf("post-cleanup preview: %s, %v", out, err)
+	}
+}
 
 func TestServeAndStatusShareConfig(t *testing.T) {
 	t.Setenv("LASTGASP_DB", "")

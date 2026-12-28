@@ -38,7 +38,7 @@ func newConfigCmd() *cobra.Command {
 		},
 	}
 	addSettingsFlags(cmd.PersistentFlags())
-	cmd.AddCommand(show, validate)
+	cmd.AddCommand(show, validate, newConfigEditCmd())
 	return cmd
 }
 

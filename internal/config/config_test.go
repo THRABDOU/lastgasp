@@ -72,6 +72,27 @@ func TestPresetsAndUnits(t *testing.T) {
 	}
 }
 
+func TestRetentionRequiresExplicitEnforcement(t *testing.T) {
+	const policy = "[retention]\nraw_age = '48h'\ndisk_bytes = '1 GiB'\nreserve_bytes = '256 MiB'\n"
+	for _, enabled := range []bool{false, true} {
+		text := policy
+		if enabled {
+			text += "enforce = true\n"
+		}
+		s, err := loadFile(t, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts, err := s.DaemonOptions()
+		if err != nil || (opts.Retention != nil) != enabled {
+			t.Fatalf("retention = %+v, %v", opts.Retention, err)
+		}
+		if enabled && (opts.Retention.RawAge != 48*time.Hour || opts.Retention.DiskBytes != 1<<30 || opts.Retention.ReserveBytes != 256<<20) {
+			t.Fatalf("unexpected policy: %+v", opts.Retention)
+		}
+	}
+}
+
 func TestInvalidSettings(t *testing.T) {
 	for _, text := range []string{
 		"preset = 'unknown'", "capture_ring_bytes = '5MB'", "capture_ring_bytes = '0 B'",
@@ -81,6 +102,7 @@ func TestInvalidSettings(t *testing.T) {
 		"db = ''", "addr = '0.0.0.0:8787'", "addr = '127.0.0.1:99999'",
 		"targets = ['missing-port']", "app_targets = ['localhost:bad-port']",
 		"targets = []", "dns_name = ''", "public_dns = 'bad-ip'",
+		"[retention]\nraw_age = '1m'\nenforce = true", "[retention]\nraw_age = '48h'\nreserve_bytes = 0",
 		"capture = true\ncapture = false", "typo = true", "rolling_disk = '2 GiB'",
 		"ui_token = 'private-value'", "ui_token = 'private-value'\n[",
 	} {

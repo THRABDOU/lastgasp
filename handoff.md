@@ -1,6 +1,6 @@
 # LastGasp engineering handoff
 
-Updated 2026-12-28. Live Timeline is complete. The CLI and service now share configuration loading and validation. The next v0.2 task is atomic configuration updates and retention previews.
+Updated 2026-12-28. Live Timeline, shared configuration, atomic updates, retention previews and bounded cleanup are implemented. Linux hardware validation remains open before rolling disk capture.
 
 ## Start here
 
@@ -18,7 +18,7 @@ Linux supports foreground and systemd recording, deterministic diagnosis, SQLite
 | CLI and service | [serve.go](internal/cli/serve.go), [systemd.go](internal/service/systemd.go) | Keep current flags and service paths. Application probes require an explicit TCP endpoint. |
 | Capture | [ring.go](internal/capture/ring.go), [profile.go](internal/capture/profile.go), [window.go](internal/capture/window.go) | Capture is opt-in. Minimal is the default profile. The RAM ring evicts by age or size at 10 minutes or 64 MiB by default. This excludes metadata and other process memory. |
 | Incident evidence | [detect.go](internal/daemon/detect.go), [capture.go](internal/daemon/capture.go) | At closure the recorder selects available frames, capped at 16 MiB by default. Long outages can lose earlier packets. Power loss clears the live ring. |
-| History | [store.go](internal/store/store.go), [coverage.go](internal/store/coverage.go) | SQLite WAL history persists. Automatic quotas remain open. Abrupt shutdown can overstate coverage until restart. |
+| History | [store.go](internal/store/store.go), [coverage.go](internal/store/coverage.go) | SQLite WAL history persists. Opt-in cleanup protects incident windows. Abrupt shutdown can overstate coverage until restart. |
 | UI and API | [frontend](web/src), [API](internal/api), [embedding](web/embed.go) | Reuse ABYSSAL and MEDUSA. Preserve read-only browser access. Authorize future settings changes separately. |
 
 ## Live Timeline (v0.2)
@@ -37,10 +37,19 @@ The [Go settings model](internal/config/config.go) and [CLI bindings](internal/c
 
 On Windows amd64, `go test -count=1 ./...` and `go vet ./...` passed. Tests cover missing files, presets, units, invalid values, flag precedence and the database shared by `serve` and offline `status`. Verify the installed service on Linux with a readable default config file and the unit's explicit `--db` and `--addr` flags.
 
-## Next backend changes
+## Atomic updates and retention previews (v0.2)
 
-1. Implement atomic configuration updates and retention previews. Test migrations against disposable copies, including old databases and invalid config. Protect the last working settings, user exports and active incidents.
-2. Add bounded history cleanup and low-space behavior. Record decisions on database quota, free-space reserve and protected evidence expiry before v0.3. Benchmark memory on constrained devices before finalizing presets.
+The [configuration writer](internal/config/update.go) validates the candidate, backs up the previous working file and replaces it with a same-directory rename. [CLI commands](internal/cli/storage.go) preview by default. The [SQLite preview](internal/store/retention.go) uses one read-only snapshot and protects incident windows. Saved ages are advisory unless enforcement is enabled. [Usage](README.md#preview-and-apply-configuration-changes)
+
+Windows tests covered repeated saves, invalid files, failed backups, update conflicts and read-only previews on disposable databases with schemas v1 through v4. The preview preserved schema versions and row counts. Verify file ownership, permissions and service access on Linux.
+
+## Bounded cleanup and low-space behavior (v0.2)
+
+The [storage policy](internal/store/storage.go) pauses history flushes at the live-page threshold or filesystem reserve. Cleanup uses a single transaction for up to 512 rows per eligible table. Defaults with enforcement enabled are 1 GiB of live pages and 256 MiB of free space. The database can grow by a batch past this threshold. Incident evidence has no automatic expiry. [Configuration and status](README.md#limit-stored-history)
+
+Windows tests covered rollback, bounded batches, startup cleanup, simulated reserve exhaustion and recovery, and continued probing during a write pause. The Linux amd64 build passed. Verify actual disk pressure, WAL growth, service access and memory use on constrained hardware before finalizing presets.
+
+## Next backend changes
 
 The next milestone adds the rolling writer and crash recovery. Prototype Wails after OS boundaries are isolated. Decide on the Windows capture backend only after testing driver-free monitoring and reviewing packaging rights.
 

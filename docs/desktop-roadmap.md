@@ -21,7 +21,7 @@ These targets guide future development. Older phase documents retain their histo
 | v0.7 | Linux desktop packaging implemented | Test DEB and RPM installation, launcher, systemd startup, notifications, tray fallback, upgrade and removal on clean systems. |
 | v0.8 | Windows service and IP Helper monitoring implemented | Verify service installation, interface changes, sleep, resume, diagnosis and replay on Windows hardware. |
 | v0.9 | Windows installer and offline update verification implemented | Test signed EXE installation on clean x64 systems. Verify startup, signed updates, rollback and uninstall on both platforms. |
-| v1.0 | Stable public release | Pass the release checks below. Publish verified downloads, checksums, supported configurations and limitations. |
+| v1.0 | Release preparation in progress | Pass the release checks below. Publish verified downloads, checksums, supported configurations and limitations. |
 
 ## Live Timeline
 
@@ -99,6 +99,8 @@ The recorder waits for the post-recovery capture period, cancels pending freezes
 
 **Next.** Test the policy on constrained hardware. Define expiry for protected evidence before enabling any automatic evidence removal. Store desktop preferences per user.
 
+Desktop settings show installed memory and free space on the database volume. The suggested profile is lightweight by default, balanced from 4 GiB RAM and 4 GiB free, and advanced from 16 GiB RAM and 20 GiB free. The operator chooses the profile and separately authorizes capture.
+
 CLI equivalents for the graphical controls
 
 ```text
@@ -125,6 +127,8 @@ Evaluate Wails first. Verify WebView dependencies, packaged size, memory, keyboa
 Keep browser access read-only. Put privileged actions behind a versioned local interface with authentication and per-operation authorization. Test separate users, pre-login startup, desktop reconnection and access denial. Preserve settings and history on upgrade. Offer explicit data retention choices on removal.
 
 ## Release checks
+
+The [v0.9 CI run](https://github.com/THRABDOU/lastgasp/actions/runs/52340303650) passed the Linux lab, race tests, short soak, fuzzing, both desktop builds, Linux packaging and unsigned Windows installation, upgrade and removal. The hardware, signing and independent usability checks below remain open.
 
 - Run the [hardware and evidence checklist](release-roadmap.md) on Linux laptop and Pi, plus a Windows laptop soak. Test cable removal, Wi-Fi changes, DNS failure, sleep, reboot and low disk. Measure overhead by profile and capture mode. Keep the existing Linux memory threshold as a baseline for that build.
 - Verify fresh install, upgrades, rollback, uninstall and offline replay for each advertised platform. Document minimum OS versions, runtime dependencies and unsupported capabilities.

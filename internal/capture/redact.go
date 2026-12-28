@@ -219,13 +219,22 @@ func (r *Redactor) Text(s string) string {
 
 // macPattern and ipPattern find the addresses that appear in plain text.
 var (
-	macPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(:[0-9a-f]{2}){5}\b`)
-	ipPattern  = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`)
+	macPattern  = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(:[0-9a-f]{2}){5}\b`)
+	ipPattern   = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`)
+	ipv6Pattern = regexp.MustCompile(`(?i)[0-9a-f:.]*:[0-9a-f:.]*:[0-9a-f:.]*`)
 )
 
-// redactAddresses replaces the MAC and IPv4 addresses of a text, whether they
+// redactAddresses replaces MAC and IP addresses in text, whether they
 // were seen in the capture or not.
 func (r *Redactor) redactAddresses(s string) string {
+	s = ipv6Pattern.ReplaceAllStringFunc(s, func(value string) string {
+		addr := strings.TrimRight(value, ".")
+		ip, err := netip.ParseAddr(addr)
+		if err != nil || !ip.Is6() {
+			return value
+		}
+		return r.IP(addr) + value[len(addr):]
+	})
 	for _, m := range macPattern.FindAllString(s, -1) {
 		s = replaceFold(s, m, r.MAC(m))
 	}
@@ -282,6 +291,13 @@ func (r *Redactor) Frame(data []byte) []byte {
 		r.redactIPv4(out, f)
 	case f.IPVersion == 6:
 		r.redactIPv6(out, f)
+	}
+	// DHCP options can embed client identifiers, names, delegated prefixes
+	// and relay messages. Retain the transport headers and packet length.
+	if f.IsUDP() && (f.HasUDPPort(PortDHCPv6) || f.HasUDPPort(PortDHCPv6Srv) ||
+		f.HasUDPPort(PortDHCP) || f.HasUDPPort(PortDHCPClient)) {
+		clear(out[f.PayloadOff:])
+		return out
 	}
 	if len(f.DNSNames) > 0 {
 		for _, n := range f.DNSNames {

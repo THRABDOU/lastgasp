@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   fmtDuration,
+  desktop,
   fmtTime,
   getIncidents,
   getNetworks,
@@ -64,6 +65,7 @@ export default function Now({ status, watching, reconnect, onUnauthorized, navig
     return (
       <div className="notice">
         Waiting for recorder data. Network status unknown.{" "}
+        {desktop && <p>Start the LastGasp service or run <code>lastgasp serve --control</code> under your account. <a href="#/settings">Set up recording</a></p>}
         <button className="btn" onClick={reconnect}>
           Reconnect
         </button>

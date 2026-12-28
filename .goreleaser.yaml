@@ -41,9 +41,14 @@ archives:
       # file the relative path is "." so `src: examples/demo.gasp, dst: examples`
       # became the archive entry `examples` and collided with the other file.
       - src: README.md
+      - src: handoff.md
       - src: LICENSE
       - src: docs/*.md
       - src: docs/demo.gif
+      - src: docs/medusa.gif
+      - src: docs/interface.png
+      - src: docs/banner.svg
+      - src: docs/*-LICENSE.txt
       - src: examples/README.md
       - src: examples/demo.gasp
 
@@ -65,8 +70,8 @@ nfpms:
   - id: linux-packages
     package_name: lastgasp
     vendor: LastGasp
-    homepage: https://github.com/lanpus/lastgasp
-    maintainer: Lanpus
+    homepage: https://github.com/THRABDOU/lastgasp
+    maintainer: THRABDOU
     description: >-
       Network Flight Recorder: what broke, where, and when, with the packets to prove it.
     license: Apache-2.0
@@ -77,11 +82,23 @@ nfpms:
     contents:
       - src: ./README.md
         dst: /usr/share/doc/lastgasp/README.md
+      - src: ./handoff.md
+        dst: /usr/share/doc/lastgasp/handoff.md
       - src: ./LICENSE
         dst: /usr/share/doc/lastgasp/LICENSE
       - src: ./docs/*.md
         dst: /usr/share/doc/lastgasp/docs/
       - src: ./docs/demo.gif
         dst: /usr/share/doc/lastgasp/docs/demo.gif
+      - src: ./docs/medusa.gif
+        dst: /usr/share/doc/lastgasp/docs/medusa.gif
+      - src: ./docs/interface.png
+        dst: /usr/share/doc/lastgasp/docs/interface.png
+      - src: ./docs/banner.svg
+        dst: /usr/share/doc/lastgasp/docs/banner.svg
+      - src: ./docs/*-LICENSE.txt
+        dst: /usr/share/doc/lastgasp/docs/
+      - src: ./examples/README.md
+        dst: /usr/share/doc/lastgasp/examples/README.md
       - src: ./examples/demo.gasp
         dst: /usr/share/doc/lastgasp/examples/demo.gasp

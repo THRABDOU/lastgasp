@@ -26,6 +26,9 @@ type Plan struct {
 	Path, TOML       string
 	Interfaces       []string
 	FreeMiB          uint64
+	MemoryMiB        uint64
+	Recommendation   string
+	FirstRun         bool
 	CaptureAvailable bool
 	original         []byte
 }
@@ -62,6 +65,8 @@ func Setup(path string) (Plan, error) {
 		}
 	}
 	p := Plan{Path: path, Draft: d, original: data, CaptureAvailable: platform.Native().Capabilities.Capture != "unsupported"}
+	p.FirstRun = len(data) == 0
+	p.MemoryMiB = platform.MemoryMiB()
 	if devices, err := net.Interfaces(); err == nil {
 		for _, dev := range devices {
 			p.Interfaces = append(p.Interfaces, dev.Name)
@@ -78,6 +83,15 @@ func Setup(path string) (Plan, error) {
 			break
 		}
 		dir = parent
+	}
+	if p.MemoryMiB > 0 && p.FreeMiB > 0 {
+		p.Recommendation = "lightweight"
+		if p.MemoryMiB >= 4096 && p.FreeMiB >= 4096 {
+			p.Recommendation = "balanced"
+		}
+		if p.MemoryMiB >= 16384 && p.FreeMiB >= 20480 {
+			p.Recommendation = "advanced"
+		}
 	}
 	return p, nil
 }

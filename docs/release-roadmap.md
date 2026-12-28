@@ -395,11 +395,11 @@ For package tests, use a disposable Linux install or VM with the matching distri
 
 Confirm the binary reports its version, the dashboard is embedded, the sample file is present, and rootless offline replay works. Also test the tarball on a system without Go or Node installed.
 
-### Packaging improvements identified in the current checkout
+### Packaging checks
 
-Before releasing, inspect [the GoReleaser configuration](../.goreleaser.yaml). The current archive and package contents include Markdown documentation and the original terminal GIF. The redesigned README introduces additional assets. Ensure the packages ship the banner, dashboard screenshot, MEDUSA GIF, both font license notices and linked documentation required for an offline copy of the README. Review the package homepage and maintainer metadata against the actual repository.
+The [GoReleaser configuration](../.goreleaser.yaml) includes the banner, dashboard screenshot, MEDUSA GIF, font licenses and desktop handoff. CI checks those assets in the archive and Debian package and replays the sample bundle from the extracted archive.
 
-After those adjustments, extend the existing package verification checks to test the added files. Validate a GoReleaser snapshot in a fresh Linux checkout. The `--clean` flag clears the configured release build output directory, so use an isolated checkout for this step.
+Validate the final GoReleaser snapshot in a fresh Linux checkout. The `--clean` flag clears the configured release build output directory, so use an isolated checkout for this step.
 
 ### Release readiness checklist
 

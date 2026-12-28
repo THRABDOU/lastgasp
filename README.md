@@ -169,14 +169,20 @@ MEDUSA uses solid purple filaments for responding layers, amber for suspect or d
 
 | Requirement | Details |
 | --- | --- |
-| Operating system | Linux on AMD64 or ARM64, including 64-bit Raspberry Pi distributions |
+| Operating system | Linux AMD64 or ARM64 for the recorder. Desktop preview on Linux AMD64 and Windows x64. |
 | Go | 1.27.5 or newer, to build from source |
 | Node.js | 22 or newer for rebuilding the dashboard only |
 | systemd | Required for service installation and automatic startup; foreground recording works without it |
 | Privileges | Ordinary user for offline replay, training and TCP/DNS probes. Raw packet capture and ICMP may require `CAP_NET_RAW` or root. |
 | Storage | A writable local directory with room for history, evidence files and the SQLite write-ahead log |
 
-The development preview can build on Windows and other operating systems, but the full Linux recorder, packet capture, netlink monitoring and systemd integration are supported on Linux. No tagged release has been published at the current project stage, so the instructions below build the current source.
+The Linux recorder supports netlink, systemd and optional AF_PACKET capture. The Windows preview uses IP Helper polling and a Windows Service for TCP and DNS health monitoring. Packet capture requires Linux. Build from source while the public release checks are in progress.
+
+### Desktop preview
+
+The [desktop build and service instructions](handoff.md#desktop-shell-v05) cover WebView2 on Windows and GTK 3 with WebKitGTK 4.1 on Linux. Run the recorder with `serve --control` under the same account, then open the desktop. Settings includes a review step before saving machine-wide changes. Restart the recorder to load them. Closing the window leaves recording active.
+
+For service deployment, see the [Linux package instructions](handoff.md#linux-packaging-v07) and [Windows service instructions](handoff.md#windows-recorder-v08). The [release checklist](docs/desktop-roadmap.md#release-checks) tracks hardware validation and signing.
 
 ### Build the executable
 
@@ -842,13 +848,13 @@ Commit the updated `web/dist` assets with frontend changes. The CI workflow chec
 
 ## Project status
 
-The recorder, diagnosis engine, evidence bundles and ABYSSAL UI are implemented. The [redesign CI run](https://github.com/THRABDOU/lastgasp/actions/runs/50484926984) passed, including the Linux verification jobs.
+The [v0.9 CI run](https://github.com/THRABDOU/lastgasp/actions/runs/52340303650) passed all eight jobs. It built both desktop apps, checked the Linux packages and exercised the Windows installer, service startup, upgrade and removal on a disposable runner.
 
 The current development stage includes these outstanding limitations and release gates.
 
 | Area | Status |
 | --- | --- |
-| Automated CI | Green for the verified redesign and README updates |
+| Automated CI | Linux race tests, network lab, short soak, fuzzing, package builds and Windows installer tests passed at v0.9 |
 | Full browser inspection | Visual and accessibility acceptance across all supported layouts remains open |
 | Real hardware | Seven-day Pi and laptop soaks and physical network/service transitions remain open |
 | Evidence validation | Real desktop Wireshark and real IPv6/DHCPv6 redaction validation remain open |

@@ -11,7 +11,7 @@ Updated 2026-12-28. The Windows installer and offline update verifier are implem
 
 ## Current behavior
 
-Linux supports foreground and systemd recording, deterministic diagnosis, SQLite history, optional packet capture, bundle replay and the embedded ABYSSAL dashboard. The Windows desktop, native recorder service, installers, configuration wizard and new CLI commands remain open.
+Linux supports foreground and systemd recording, deterministic diagnosis, SQLite history, optional packet capture, bundle replay and the embedded ABYSSAL dashboard. The Windows preview provides a native service, TCP and DNS monitoring, and the shared desktop with guided settings.
 
 | Area | Starting points | Current behavior to preserve or address |
 | --- | --- | --- |
@@ -89,9 +89,11 @@ Build with Inno Setup 6 and the Windows SDK using `packaging/windows/build.ps1 -
 
 Use `lastgasp update verify ARTIFACT --manifest update.json --signature update.json.sig` before a manual upgrade. The manifest contains `schema` set to `lastgasp.update.v1`, `version` with a leading v, `os`, `arch`, `file` and the lowercase `sha256`. Sign the exact JSON bytes offline with the release key. The detached signature is 64 raw bytes. Use `--rollback` only for an explicitly selected older release. Keep the previous trusted package and back up history before changing versions.
 
-## Next backend changes
+## Release readiness
 
-Validate power loss, slow storage, permissions, disk exhaustion, Wireshark compatibility and resource use on Linux hardware. Complete the release checks before tagging v1.0.
+The [v0.9 CI run](https://github.com/THRABDOU/lastgasp/actions/runs/52340303650) passed all eight jobs. A disposable Windows runner installed, started, upgraded and removed the unsigned test build while preserving history. Linux CI built the desktop DEB and RPM and ran the network lab.
+
+Before tagging v1.0, complete the [release checks](docs/desktop-roadmap.md#release-checks). Record seven-day laptop and Pi soaks, Windows sleep and network transitions, Linux power-loss results, Wireshark inspection, signed package installation and rollback, and ten independent onboarding sessions. No release signing identity was available on the development machine.
 
 ## Development checks
 

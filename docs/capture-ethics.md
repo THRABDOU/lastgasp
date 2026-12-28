@@ -68,6 +68,7 @@ builds the bundle from redacted data:
 - MAC addresses become locally administered pseudonyms (`02:…`);
 - IPv4 becomes `10.x.y.z`, IPv6 becomes `fd00::…`;
 - DNS names, the hostname and Wi-Fi names become `host-<hash>`-style pseudonyms;
+- DHCP and DHCPv6 payloads are zeroed to remove client identifiers, options and delegated prefixes. The original packet length and transport headers remain;
 - the capture is rewritten label by label in the DNS wire format, so packet
   lengths and protocol validity are preserved;
 - the report is rendered *after* redaction, so it never contained a secret in the

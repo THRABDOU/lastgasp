@@ -8,6 +8,7 @@ type Draft = {
 
 type Plan = {
   Draft: Draft; Path: string; Interfaces: string[] | null; FreeMiB: number; CaptureAvailable: boolean;
+  MemoryMiB: number; Recommendation: string; FirstRun: boolean;
 };
 
 declare global {
@@ -63,7 +64,8 @@ export default function Settings() {
   );
   return (
     <section className="card settings">
-      <h1>Recorder settings</h1>
+      <h1>{plan.FirstRun ? "Set up your recorder" : "Recorder settings"}</h1>
+      {plan.FirstRun && <p>Health monitoring sends TCP and DNS probes to the configured targets. Closing this window leaves the recorder running.</p>}
       <p className="muted">{plan.Path} · Changes take effect after restart. Saving requires permission to edit this machine’s settings.</p>
       {preview ? <>
         <h2>Review changes</h2>
@@ -120,7 +122,11 @@ export default function Settings() {
               {rate > 0 && <p>About {(d.Disk * 1048576 / rate / 60).toFixed(1)} minutes of history and {(rate * 86400 / 1e9).toFixed(2)} GB written daily before overhead.</p>}
             </>}
           </>}
-          <p className="muted">{plan.FreeMiB ? plan.FreeMiB.toLocaleString() + " MiB free on the database volume" : "Free space unavailable"}</p>
+          <p className="muted">
+            {plan.MemoryMiB > 0 && plan.MemoryMiB.toLocaleString() + " MiB RAM · "}
+            {plan.FreeMiB ? plan.FreeMiB.toLocaleString() + " MiB free on the database volume" : "Free space unavailable"}
+            {plan.Recommendation && " · Recommended profile " + plan.Recommendation}
+          </p>
           <label className="wide"><input type="checkbox" checked={d.Cleanup} onChange={e => change({ Cleanup: e.target.checked })} />
             Enable automatic history cleanup and pause writes when disk space is low.</label>
           {d.Cleanup && <>{limit("History", "Aggregate history · days")}{limit("Reserve", "Free-space reserve · MiB")}</>}

@@ -123,8 +123,7 @@ from the manifest.
   bit preserved; IPv4 becomes `10.x.y.z`, IPv6 `fd00::…`, names `host-<hash>`.
   DNS names are rewritten label by label in wire format, keeping packet lengths
   and protocol validity.
-- Text redaction also catches MAC and dotted-quad IPv4 patterns it was not
-  explicitly told about.
+- Text redaction detects MAC, IPv4 and IPv6 addresses. Redacted DHCP and DHCPv6 frames retain headers and length with zeroed payloads.
 - The existing leak test (in `internal/bundle` and the Linux capture lab) greps
   every entry of a redacted bundle for the known secrets and fails if any
   survive. `TestDemoBundleRedactsCleanly` does the same on the shipped example.

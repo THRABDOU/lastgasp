@@ -376,6 +376,27 @@ func TestPcapngKeepsTheOriginalLengthOfTruncatedPackets(t *testing.T) {
 
 // --- redaction -----------------------------------------------------------------
 
+func TestRedactIPv6AndDHCPIdentifiers(t *testing.T) {
+	r := NewRedactor()
+	addr := "2001:db8:abcd::1234"
+	text := r.Text("prefix 2001:DB8:ABCD::1234/64, endpoint [" + addr + "]:443")
+	if strings.Count(text, r.IP(addr)) != 2 || !strings.Contains(text, "/64") || !strings.Contains(text, "]:443") {
+		t.Fatalf("incorrect IPv6 redaction: %s", text)
+	}
+	payload := []byte{1, 1, 2, 3, 0, 1, 0, 10, 0, 3, 0, 1, 1, 2, 3, 4, 5, 6}
+	ip6 := make([]byte, 40)
+	ip6[0], ip6[6], ip6[7] = 0x60, ProtoUDP, 64
+	copy(ip6[8:24], netip.MustParseAddr(addr).AsSlice())
+	copy(ip6[24:], netip.MustParseAddr("ff02::1:2").AsSlice())
+	ip6 = append(ip6, udp(546, 547, payload)...)
+	frame := eth(macB, macA, EtherTypeIPv6, ip6)
+	redacted := r.Frame(frame)
+	f, ok := ParseFrame(redacted)
+	if !ok || f.SrcIP.String() != r.IP(addr) || !bytes.Equal(redacted[f.PayloadOff:], make([]byte, len(payload))) {
+		t.Fatal("DHCPv6 identifiers survived redaction")
+	}
+}
+
 func TestRedactRemovesTheSecretsFromTheFrame(t *testing.T) {
 	frame := eth(macB, macA, EtherTypeIPv4, ipv4(ipA, ipB, ProtoUDP, udp(53000, 53, dnsQuery("secret.example.com"))))
 	r := NewRedactor()

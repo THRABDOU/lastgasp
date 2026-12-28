@@ -280,6 +280,15 @@ jobs:
             fi
           done
 
+          for asset in banner.svg interface.png medusa.gif space-grotesk-LICENSE.txt jetbrains-mono-LICENSE.txt; do
+            grep -Fx "docs/$asset" /tmp/tarball.txt
+            grep -F "/usr/share/doc/lastgasp/docs/$asset" /tmp/deb.txt
+          done
+          mkdir -p "$RUNNER_TEMP/smoke"
+          tar -xzf lastgasp_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/smoke"
+          cd "$RUNNER_TEMP/smoke"
+          ./lastgasp open examples/demo.gasp
+
       - name: upload release artifacts
         uses: actions/upload-artifact@v4
         with:
